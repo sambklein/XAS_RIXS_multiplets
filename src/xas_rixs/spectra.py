@@ -34,10 +34,13 @@ from dataclasses import asdict, dataclass
 from typing import Optional
 
 import numpy as np
+import scipy.linalg as la
+import scipy.sparse as sp
 
 from .lineshape import broaden, gamma_at
 from .polarization import polarization_label, polarization_terms
-from .solver import IonSolution
+from .solver import IonSolution, multi_lanczos as _multi_lanczos
+from .solver import lanczos_resolvent as _resolvent
 
 
 def _jsonable(obj):
@@ -155,11 +158,65 @@ class RIXSResult:
         return save_result(self, prefix=prefix, outdir=outdir)
 
 
+def _bin_poles(e: np.ndarray, w: np.ndarray, grid0: float, step: float, nbin: int):
+    """Spread poles linearly onto the two nearest bins (keeps area and centroid)."""
+    x = (e - grid0) / step
+    i0 = np.clip(np.floor(x).astype(int), 0, nbin - 2)
+    f = np.clip(x - i0, 0.0, 1.0)
+    out = np.zeros(nbin)
+    np.add.at(out, i0, w * (1 - f))
+    np.add.at(out, i0 + 1, w * f)
+    return out
+
+
+def _rixs_krylov(ion, z, t_in, t_out, pole_bin):
+    """Kramers-Heisenberg with Krylov final states (incomplete initial set).
+
+    For each populated state ``g`` and incident polarisation, the
+    intermediate wave packet :math:`|x(\\omega)\\rangle = (z-H_n)^{-1}T|g\\rangle`
+    comes from a two-pass Lanczos solve (:func:`~xas_rixs.solver.lanczos_resolvent`)
+    or, for an exact intermediate state, from its eigenvectors; each scattered vector
+    :math:`T'^\\dagger|x(\\omega)\\rangle` then starts a Lanczos run of
+    :math:`H_i`, whose Ritz energies and weights are the final states.  The
+    Ritz poles differ between incident energies, so they are binned onto a
+    common loss grid of step ``pole_bin``.
+    """
+    collected = []                                   # (k_in, energies, weights)
+    for g, pg in zip(ion.gs, ion.p):
+        Eg = ion.E_i[g]
+        for vin, win in t_in:
+            if ion.method == 'exact':
+                theta, c, R = ion.absorption_poles(g, vin, keep_basis=True)
+                if len(theta) == 0:
+                    continue
+                X = R @ (c[:, None] / (z[None, :] + Eg - theta[:, None]))
+            else:
+                b = sum(vin[k] * (ion.trans[k] @ ion.V_i[:, g]) for k in range(ion.npol))
+                if np.linalg.norm(b) < 1e-14:
+                    continue
+                X = _resolvent(ion.H_n, b, z + Eg, ion.model.n_kryl)   # (dim_n, n_in)
+            for vout, wout in t_out:
+                A = sum(vout[k] * ion.trans[k] for k in range(ion.npol))
+                F = A.conj().T @ X                                      # (dim_i, n_in)
+                for k, (th_f, w_f) in enumerate(_multi_lanczos(
+                        ion.H_i, F, ion.model.n_kryl_f)):
+                    collected.append((k, th_f - Eg, pg * win * wout * w_f))
+    e_all = np.concatenate([e for _, e, _ in collected]) if collected else np.zeros(1)
+    lo = np.floor(e_all.min() / pole_bin) * pole_bin
+    nbin = int(np.ceil((e_all.max() - lo) / pole_bin)) + 2
+    pole_e = lo + pole_bin * np.arange(nbin)
+    pole_w = np.zeros((len(z), nbin))
+    for k, e, w in collected:
+        pole_w[k] += _bin_poles(e, w, lo, pole_bin, nbin)
+    return pole_e, pole_w
+
+
 def rixs(ion: IonSolution, ominc, eloss=None, *, pol_in='LH', pol_out='unpolarized',
          thin: float = np.radians(75), thout: float = np.radians(75), phi: float = 0.0,
          scatter_axis=None, gamma_c=None, gamma_f: float = 0.05,
          gauss_fwhm: float = 0.0, skip_elastic: bool = False,
-         n_points: int = 1500, normalize: bool = False) -> RIXSResult:
+         n_points: int = 1500, normalize: bool = False,
+         pole_bin: float = 0.002) -> RIXSResult:
     """RIXS of ``ion`` at the incident energies ``ominc``.
 
     Parameters
@@ -185,6 +242,12 @@ def rixs(ion: IonSolution, ominc, eloss=None, *, pol_in='LH', pol_out='unpolariz
         Gaussian FWHM of the energy-loss resolution.
     skip_elastic : bool
         Leave out transitions back into the thermally populated states.
+    pole_bin : float
+        Only for an impurity model whose initial space is solved sparsely
+        (``ion.complete_i`` false): the final states are Krylov (Ritz) states
+        that differ between incident energies, and their poles are binned
+        onto one loss grid of this step (eV).  ``skip_elastic`` then removes
+        the bins within ``2 * pole_bin`` of zero loss.
     """
     ominc = np.atleast_1d(np.asarray(ominc, dtype=float))
     gamma_spec = ion.gamma_c if gamma_c is None else gamma_c
@@ -193,6 +256,15 @@ def rixs(ion: IonSolution, ominc, eloss=None, *, pol_in='LH', pol_out='unpolariz
     t_in = polarization_terms(pol_in, thin, phi, scatter_axis, 'in', ion.npol)
     t_out = polarization_terms(pol_out, thout, phi, scatter_axis, 'out', ion.npol)
     keep_basis = ion.method != 'exact'
+
+    if not ion.complete_i:
+        pole_e, pole_w = _rixs_krylov(ion, z, t_in, t_out, pole_bin)
+        if skip_elastic:
+            pole_w[:, np.abs(pole_e) < 2 * pole_bin] = 0.0
+        return _rixs_result(ion, ominc, eloss, pole_e, pole_w, pol_in, pol_out, thin,
+                            thout, phi, gamma_spec, gamma_f, gauss_fwhm,
+                            skip_elastic, n_points, normalize,
+                            extra=dict(final_states='krylov', pole_bin=pole_bin))
 
     E_i = ion.E_i
     n_f = len(E_i)
@@ -212,7 +284,14 @@ def rixs(ion: IonSolution, ominc, eloss=None, *, pol_in='LH', pol_out='unpolariz
     if skip_elastic:
         for k in range(len(ion.gs)):
             pole_w[:, k * n_f + ion.gs] = 0.0
+    return _rixs_result(ion, ominc, eloss, pole_e, pole_w, pol_in, pol_out, thin,
+                        thout, phi, gamma_spec, gamma_f, gauss_fwhm, skip_elastic,
+                        n_points, normalize, extra=dict(final_states='exact'))
 
+
+def _rixs_result(ion, ominc, eloss, pole_e, pole_w, pol_in, pol_out, thin, thout,
+                 phi, gamma_spec, gamma_f, gauss_fwhm, skip_elastic, n_points,
+                 normalize, extra) -> RIXSResult:
     if eloss is None:
         strong = pole_w.max(axis=0) > 1e-4 * max(pole_w.max(), 1e-300)
         hi = pole_e[strong].max() if strong.any() else 1.0
@@ -225,7 +304,7 @@ def rixs(ion: IonSolution, ominc, eloss=None, *, pol_in='LH', pol_out='unpolariz
                 pol_in=polarization_label(pol_in), pol_out=polarization_label(pol_out),
                 thin=thin, thout=thout, phi=phi, gamma_c=_jsonable(gamma_spec),
                 gamma_f=gamma_f, gauss_fwhm=gauss_fwhm, skip_elastic=skip_elastic,
-                norm=1.0)
+                norm=1.0, **extra)
     if normalize and intensity.max() > 0:
         info['norm'] = float(intensity.max())
         intensity = intensity / intensity.max()
@@ -241,15 +320,24 @@ def save_result(res, prefix: Optional[str] = None, outdir: str = '.') -> dict:
     """Write a result to text files plus an ``_info.json`` with its provenance.
 
     XAS: ``<prefix>_xas.dat`` (energy, intensity) and ``_poles.dat``.
+    XPS: ``<prefix>_xps.dat`` (binding energy, intensity) and ``_poles.dat``.
     RIXS: ``<prefix>_rixs.dat`` -- a matrix whose first row is the energy-loss
     axis and first column the incident energies -- and ``_poles.dat``.
     """
     prefix = prefix or res.label
     os.makedirs(outdir, exist_ok=True)
     base = os.path.join(outdir, prefix)
-    model = res.ion.model
+    is_xps = not hasattr(res, 'ion')
+    model = res.model if is_xps else res.ion.model
     written = {}
-    if isinstance(res, XASResult):
+    if is_xps:
+        hdr = (f"{model.describe()}\nXPS  gamma_c={res.info['gamma_c']} eV (HWHM)  "
+               f"gauss_fwhm={res.info['gauss_fwhm']} eV\nbinding energy (eV)   intensity")
+        np.savetxt(base + '_xps.dat', np.column_stack([res.omega, res.intensity]),
+                   header=hdr)
+        np.savetxt(base + '_poles.dat', res.poles, header='binding energy (eV)  weight')
+        written.update(spectrum=base + '_xps.dat', poles=base + '_poles.dat')
+    elif isinstance(res, XASResult):
         hdr = (f"{model.describe()}\npol={res.info['pol']}  "
                f"gamma_c={res.info['gamma_c']} eV (HWHM)  "
                f"gauss_fwhm={res.info['gauss_fwhm']} eV\nphoton energy (eV)   intensity")
@@ -274,9 +362,11 @@ def save_result(res, prefix: Optional[str] = None, outdir: str = '.') -> dict:
                           + ' '.join(f'{w:.4f}' for w in res.ominc))
         written.update(spectrum=base + '_rixs.dat', poles=base + '_poles.dat')
 
-    ion_info = {k: v for k, v in res.ion.info.items()}
-    payload = dict(model=_jsonable(asdict(model)), ion=_jsonable(ion_info),
-                   spectrum=_jsonable(res.info))
+    if is_xps:
+        payload = dict(model=_jsonable(asdict(model)), spectrum=_jsonable(res.info))
+    else:
+        payload = dict(model=_jsonable(asdict(model)), ion=_jsonable(dict(res.ion.info)),
+                       spectrum=_jsonable(res.info))
     with open(base + '_info.json', 'w') as fh:
         json.dump(payload, fh, indent=2, default=str)
     written['info'] = base + '_info.json'

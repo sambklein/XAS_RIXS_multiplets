@@ -1,18 +1,23 @@
-# `xas_rixs` — XAS and RIXS of transition-metal and rare-earth ions, on top of EDRIXS
+# `xas_rixs` — XAS, RIXS and XPS of transition-metal and rare-earth ions, on top of EDRIXS
 
-X-ray absorption (XAS, XMCD, XLD) and resonant inelastic x-ray scattering (RIXS)
-spectra in the **single-ion (crystal-field multiplet) model**: the ion, its
-Coulomb multiplets, spin–orbit coupling, a crystal field and an exchange or
-Zeeman field. It covers the 3d, 4d, 5d, 4f and 5f series at any dipolar edge
+X-ray absorption (XAS, XMCD, XLD), resonant inelastic x-ray scattering (RIXS)
+and core-level photoemission (XPS) in the **single-ion (crystal-field
+multiplet) model** — the ion, its Coulomb multiplets, spin–orbit coupling, a
+crystal field and an exchange or Zeeman field — and in the **Anderson
+impurity (charge-transfer) model**, with one or more filled or empty bath
+shells. It covers the 3d, 4d, 5d, 4f and 5f series at any dipolar edge
 (L₂,₃, M₂,₃, M₄,₅, N₄,₅, …) and at the quadrupolar K pre-edge. Atomic
 parameters for 50 elements ship with the package.
 
 > **Status.** The single-ion model is complete and validated against EDRIXS
-> (see *Validation*). The **Anderson impurity / charge-transfer model is in
-> development**; see *Roadmap*.
-
-XPS (L and K core levels) is also in development and will share the same
-ion model, so one parameter set will drive every observable.
+> (see *Validation*). The **Anderson impurity model** (0.2, in development) is
+> validated against exact limits, sum rules and edrixs's charge-transfer
+> conventions, and against published NiO, CoO, MnO, Fe₂O₃, SrTiO₃ and cuprate
+> data — see [docs/aim_validation.md](docs/aim_validation.md) — including
+> overlays on digitised measured spectra ([data/digitized](data/digitized/README.md))
+> and a shareable NiO write-up ([docs/nio_demo.pdf](docs/nio_demo.pdf)). XPS uses the same
+> `IonModel`, so one parameter set drives every observable. A sharded dataset
+> driver is in [docs/aim_dataset.md](docs/aim_dataset.md).
 
 ![Ni2+ L3 RIXS map](docs/figures/example_4_ni_rixs_map.png)
 
@@ -57,6 +62,59 @@ r.ominc, r.eloss, r.intensity                   # (n_incident, n_loss) map
 r.pole_e, r.pole_w                              # loss of every final state, weight per ominc
 r.save(outdir='output')                         # .dat files + _info.json provenance
 ```
+
+### Anderson impurity model and XPS
+
+```python
+from xas_rixs import IonModel, solve_ion, xas, rixs, xps, ground_state_labels
+
+nio = IonModel(atom='Ni', valence=2, nbath=1,          # one filled ligand shell
+               delta=4.7, U_dd=7.3, U_dc=8.5,          # Delta, U, Q (eV)
+               v_eg=2.06, v_t2g=1.21,                  # hopping
+               ten_dq=0.56, ten_dq_bath=1.44)
+ion = solve_ion(nio)
+xas(ion); rixs(ion, ominc=[0.0])                       # as for a single ion
+ground_state_labels(ion)                               # n_d, d8/d9L/d10L2 weights, S, ...
+res = xps(nio)                                         # 2p XPS of the same model
+res.by_configuration()                                 # main line vs satellite character
+
+# any number of filled and empty shells: a discretised band, MLCT levels, ...
+from xas_rixs import band_shells
+metal = IonModel(atom='Ni', valence=2, delta=3.0, U_dd=6.0, U_dc=7.0,
+                 bath=band_shells(-4.0, 2.0, 2, v_eg=1.5, v_t2g=0.9, fermi=0.0),
+                 max_holes=1, max_electrons=1)      # 2 filled + 2 empty shells
+
+# sigma donor + pi acceptor (LMCT + MLCT), with core-hole-state energies set
+# per shell as in TT-multiplets / CTM4XAS (delta_n, v_eg_n, ...)
+fecn = IonModel(atom='Fe', valence=2, ten_dq=3.9, delta=0.0, U_dd=0.0, U_dc=0.0,
+                bath=[dict(delta=-4.06, delta_n=-1.56, v_eg=1.9, v_t2g=0.0),
+                      dict(delta=-2.06, delta_n=-1.56, filled=False,
+                           v_eg=0.0, v_eg_n=1.0, v_t2g=1.6)],     # K4[Fe(CN)6]
+                max_holes=1, max_electrons=1, max_excitations=1)
+```
+
+`delta` is the multiplet-averaged $E(d^{n+1}\underline L)-E(d^n)$ (edrixs's
+`Delta`), **not** the gap between the lowest $d^n$ and $d^{n+1}\underline L$
+states: multiplets, crystal fields and the ligand splitting move that by
+~1 eV. `charge_transfer_energies(model)` returns the effective (lowest-state,
+zero-hopping) `delta_eff` and `U_eff`; for NiO with Δ = 4.7 eV it gives
+5.48 eV, as in edrixs's `example_05_charge_transfer`. Literature Δ values
+defined as lowest-state gaps must be converted before use; see
+[docs/delta_convention.md](docs/delta_convention.md). The
+core hole lowers the d level by `U_dc`, so the XAS intermediate and XPS final
+states follow the Zaanen–Sawatzky–Allen definitions (identical to edrixs's
+`CT_imp_bath`/`CT_imp_bath_core_hole`). Bath shells take `energy` or their
+own charge-transfer energy `delta`, `filled`, hopping (`v_eg`/`v_t2g`, D₄ₕ
+`v_irrep`, or a full `hyb` matrix), `ten_dq`/`onsite`, an exchange field
+`ext_B`, and optional core-hole-state values (`energy_n`/`delta_n`,
+`v_eg_n`/`v_t2g_n`/`v_scale_n`) for codes whose ground- and final-state
+energies are independent; `band_shells` discretises a ligand or metallic
+band; see `xas_rixs.bath`. The configuration space is truncated by
+`max_holes` (in filled shells), `max_electrons` (in empty shells) and
+`max_excitations`, identically in the initial and core-hole states, so sum
+rules hold exactly in the truncated model. Initial spaces above
+`max_dense_i` are solved by ARPACK with deflation (which keeps every
+degenerate partner) and RIXS then uses Krylov final states.
 
 From the shell (angles in degrees):
 
@@ -158,6 +216,8 @@ Measured on one laptop:
 
 ## Examples
 
+### Single-ion model
+
 ```bash
 python examples/xas_rixs_examples.py all     # or a number; no argument lists them
 ```
@@ -174,9 +234,100 @@ python examples/xas_rixs_examples.py all     # or a number; no argument lists th
 For generating labelled single-ion datasets (many sampled parameter sets,
 L and K edges), see [docs/single_ion_workflow.md](docs/single_ion_workflow.md).
 
+### Anderson impurity model
+
+```bash
+python examples/aim_examples.py all          # or e.g. 1 3; no argument lists them
+```
+
+Every parameter set comes from a publication (Haverkort *et al.* 2012,
+Ghiasi *et al.* 2019, Hariki *et al.* 2022, …) and nothing is fitted; the
+measured feature energies are drawn on the figures as ticks or bands. The
+numbers behind them, the sources and the known discrepancies are in
+[docs/aim_validation.md](docs/aim_validation.md).
+
+| | |
+|---|---|
+| ![](docs/figures/aim_1_nio_xas.png) | ![](docs/figures/aim_2_nio_rixs.png) |
+| **1** NiO L₂,₃ XAS: single ion vs impurity model. Hybridisation moves the L₃ shoulder from +2.4 to +1.6 eV (measured +1.8) and adds the +6 eV satellite | **2** NiO L₃ RIXS: d–d excitations at 1.0, 1.7, 2.6–3.0 eV (measured 1.1, 1.6–1.8, 2.8–3.0) and the charge-transfer band |
+| ![](docs/figures/aim_3_nio_xps.png) | ![](docs/figures/aim_4_delta_series.png) |
+| **3** NiO 2p XPS: well-screened main line and satellite, split by final-state configuration | **4** Ni²⁺ as Δ moves: XAS, XPS and the d⁸ / d⁹L̲ / d¹⁰L̲² ground-state weights |
+| ![](docs/figures/aim_5_xps_gallery.png) | ![](docs/figures/aim_6_xas_gallery.png) |
+| **5** 2p XPS of six oxides (NiO, CoO, Fe₂O₃, FeTiO₃, SrTiO₃, La₂CuO₄) with measured satellite positions | **6** L₂,₃ XAS from the same parameter sets: where covalency shows |
+| ![](docs/figures/aim_7_ground_state_map.png) | ![](docs/figures/aim_8_numerics.png) |
+| **7** ⟨n_d⟩ over (Δ, V): the covalency range a dataset prior has to span | **8** Exact limits, sum rules and sparse-vs-exact solvers on one page |
+| ![](docs/figures/aim_9_benchmark.png) | ![](docs/figures/delta_convention.png) |
+| **9** Seconds per dataset sample for each 3d ion and truncation | Averaged Δ (input) vs lowest-state Δ_eff: NiO decomposition and the literature sets ([note](docs/delta_convention.md), [PDF](docs/delta_convention.pdf)) |
+
+![](docs/figures/aim_10_cyanides.png)
+
+**10** Two bath shells against experiment: K₄/K₃[Fe(CN)₆] Fe L₂,₃ XAS with a filled σ-donor shell and an empty π* (back-bonding) shell, using Hocking *et al.* (2006) parameters unchanged. With the published parameters the ferrocyanide π* peak comes out at +1.49 eV and nearly as strong as e_g (measured +1.5 eV); it appears only with the empty shell. Right panel: the sign convention of the published configuration energies decides the answer (see [docs/aim_validation.md](docs/aim_validation.md) §5).
+
+![](docs/figures/aim_11_ni_metal.png)
+
+**11** A band bath against experiment: ferromagnetic Ni metal, with van der Laan *et al.* (1992) parameters unchanged. Model vs measured: branching ratio 0.718 vs 0.72, XMCD L₃/L₂ −1.58 vs −1.61, and satellites in the right 4–8 eV window in XAS and 2p XPS. Lower panels: replacing the single bulk level with a discretised band (`band_shells`) shows that it stands for a band narrower than about 2 eV ([docs/aim_validation.md](docs/aim_validation.md) §6).
+
+Figures 12–15 plot the models directly on measured spectra, digitised from
+the published figures. The curves, their sources and how they were digitised
+are in [data/digitized](data/digitized/README.md).
+
+![](docs/figures/aim_14_nio_overlay.png)
+
+**14** NiO: XAS and the seven RIXS spectra of Magnuson *et al.* (2002),
+against the single ion, the impurity model with one ligand level, and the
+same parameters with the level spread into a 5 eV O 2p band (4 shells). Only
+the band reproduces the strong charge-transfer peak of spectrum D (5.61 eV;
+measured 5.60 eV). The write-up for collaborators is
+[docs/nio_demo.pdf](docs/nio_demo.pdf).
+
+![](docs/figures/aim_15_nio_band.png)
+
+**15** Why the band matters:
+(a) the charge-transfer peak follows a constant emission energy, as
+measured, instead of a constant loss;
+(b) the band width that matches spectrum D;
+(c) Ni 2p₃/₂ HAXPES (Taguchi *et al.* 2008, from Ghiasi *et al.* 2019). The
+band moves the satellite toward experiment (+6.2 eV; measured +7.3 eV). The
++2.1 eV shoulder needs non-local screening.
+
+| | |
+|---|---|
+| ![](docs/figures/aim_12_cyanide_overlay.png) | ![](docs/figures/aim_13_ni_overlay.png) |
+| **12** K₄/K₃[Fe(CN)₆] Fe L₂,₃ XAS (Hocking *et al.* 2006) on the σ + π\* two-shell model | **13** Ni metal XAS, XMCD (Chen *et al.* 1990) and 2p XPS (van der Laan *et al.* 2000) on the band model |
+
+Minimal NiO run, XAS + RIXS + XPS from one model:
+
+```python
+import numpy as np
+import xas_rixs as xr
+
+nio = xr.IonModel(atom='Ni', valence=2, edge='L23', nbath=1,
+                  delta=4.7, U_dd=7.3, U_dc=8.5, v_eg=2.06, v_t2g=1.21,
+                  ten_dq=0.56, ten_dq_bath=1.44)     # Haverkort et al. (2012)
+ion = xr.solve_ion(nio)
+x = xr.xas(ion)
+r = xr.rixs(ion, ominc=[0.0], eloss=np.linspace(-0.5, 10, 800))
+p = xr.xps(nio)
+xr.ground_state_labels(ion)        # n_d ≈ 8.18; 82 % d8, 18 % d9L
+xr.charge_transfer_energies(nio)   # delta_eff ≈ 5.40 eV vs the averaged delta = 4.7
+```
+
+To generate an impurity-model dataset (XAS, XPS and optionally RIXS for
+Ti–Cu, sampled from literature-based priors, in resumable `.npz` shards):
+
+```bash
+python -m xas_rixs.dataset --out data/aim --n 10000 --workers 8 [--rixs]
+```
+
+See [docs/aim_dataset.md](docs/aim_dataset.md) for the priors, the labels and
+the cost per sample.
+
 ## Validation
 
-`pytest`: 12 tests, about 20 s.
+`pytest`: 28 tests (12 single-ion, 16 impurity-model), about 1.5 minutes. The
+impurity model's validation — exact limits, sum rules, the sparse solvers, and
+the comparison with published spectra — is in
+[docs/aim_validation.md](docs/aim_validation.md); the single-ion checks follow.
 
 * **Against EDRIXS's own solvers** (`ed_1v1c_py`, `xas_1v1c_py`,
   `rixs_1v1c_py`), with Ni²⁺ L₂,₃ in a field with a rotated crystal, Cu²⁺ L₃
@@ -206,27 +357,39 @@ L and K edges), see [docs/single_ion_workflow.md](docs/single_ion_workflow.md).
 ```
 src/xas_rixs/
     model.py         IonModel, build_hamiltonians, transition operators
-    solver.py        solve_ion -> IonSolution (exact or Lanczos/Ritz)
-    spectra.py       xas, rixs, results, save_result, plotting helpers
+    bath.py          bath shells and charge-transfer energetics of the impurity model
+    solver.py        solve_ion -> IonSolution (dense or deflated ARPACK; exact or Lanczos/Ritz)
+    spectra.py       xas, rixs (exact or Krylov final states), save_result, plots
+    xps.py           xps: core-level photoemission of the same model
+    labels.py        ground_state_labels: n_d, configuration weights, spin, ...
+    dataset.py       priors, simulate, sharded generate / load_dataset
     polarization.py  polarisation specs and scattering geometry
     atomic.py        Slater/SOC/edge tables, available_atoms/edges
     fock.py          sparse Fock spaces and many-body operators
     lineshape.py     Voigt broadening, Lanczos, continued fraction
     cli.py           the xas-rixs command
     atom_data/       Slater integrals, SOC, edge energies, core-hole widths (50 elements)
-tests/test_xas_rixs.py
-examples/xas_rixs_examples.py
+tests/test_xas_rixs.py, tests/test_aim.py
+examples/xas_rixs_examples.py, examples/aim_examples.py
 tools/make_atom_data.py   rebuilds atom_data/ from the upstream tabulations
+tools/benchmark_aim.py    cost per sample of the impurity model, per 3d ion
+tools/nio_demo_figures.py, tools/delta_convention_figure.py   figures of the PDF notes
+data/digitized/           measured spectra digitised from published figures (sources in its README)
+docs/                     aim_validation.md, aim_dataset.md, delta_convention.{md,pdf}, nio_demo.pdf
+docs/tex/                 LaTeX sources of the PDF notes (build: tectonic docs/tex/<name>.tex --outdir docs)
 docs/figures/
 ```
 
 ## Roadmap
 
-* **Anderson impurity / charge-transfer model (in development).** It adds
-  ligand shells hybridising with the metal, giving charge-transfer satellites
-  in XAS and charge-transfer excitations in RIXS. The Fock layer already uses
-  the `[impurity | bath | core]` orbital order it needs, and `IonModel.nbath`
-  is reserved. Setting `nbath > 0` currently raises `NotImplementedError`.
+* **Anderson impurity model**: the multi-shell bath is checked for exact
+  limits and sum rules and compared with experiment for σ donation + π
+  back-bonding (ferrocyanide reproduced with published parameters;
+  ferricyanide qualitatively) and for a band bath (Ni metal XAS, XMCD and
+  2p XPS), and for NiO a 5 eV O 2p band reproduces the fluorescence-like
+  charge-transfer RIXS that one ligand level misses. Known limits: at most four bath shells (64-bit Fock states), and
+  no state-dependent U for the Ni pd⁸ satellite. Non-local screening (several metal sites) is out of scope and is
+  the main known limitation (see docs/aim_validation.md).
 * f-shell crystal fields from Stevens/Wybourne parameters (today: `cf_matrix`).
 * Momentum dependence for clusters beyond a single ion.
 
@@ -245,6 +408,34 @@ redistributed in its original form:
 access, or `--offline` with a cache). The EDRIXS atom data is the second
 source (`param_source='edrixs'`); its edge energies and widths take
 precedence where it has them.
+
+## Experimental data and parameter sets
+
+The impurity-model validation relies on published work. Please cite these
+papers if you use the corresponding comparisons.
+
+* **Digitised spectra** ([data/digitized](data/digitized/README.md)). These
+  were digitised from published figures and are not the original data:
+  * Magnuson, Butorin, Agui & Nordgren, *J. Phys.: Condens. Matter* **14**,
+    3669 (2002): NiO XAS and RIXS.
+  * Taguchi *et al.*, *Phys. Rev. Lett.* **100**, 206401 (2008), as shown in
+    Ghiasi *et al.*, *Phys. Rev. B* **100**, 075146 (2019): NiO 2p HAXPES.
+  * Hocking, Wasinger, de Groot, Hodgson, Hedman & Solomon, *J. Am. Chem.
+    Soc.* **128**, 10442 (2006): Fe cyanides.
+  * Chen, Sette, Ma & Modesti, *Phys. Rev. B* **42**, 7262 (1990), as shown in
+    van der Laan & Thole, *J. Phys.: Condens. Matter* **4**, 4181 (1992): Ni
+    metal XAS and XMCD.
+  * van der Laan, Dhesi & Dudzik, *Phys. Rev. B* **61**, 12277 (2000): Ni
+    metal 2p XPS.
+* **Parameter sets.** Each source is next to its set in
+  `examples/aim_examples.py`, with details in
+  [docs/aim_validation.md](docs/aim_validation.md):
+  * Haverkort, Zwierzycki & Andersen, *Phys. Rev. B* **85**, 165113 (2012).
+  * Ghiasi *et al.* (2019).
+  * Hariki *et al.*, *Phys. Rev. B* **106**, 205138 (2022).
+  * Hocking *et al.* (2006).
+  * van der Laan & Thole (1992).
+  * The EDRIXS charge-transfer examples.
 
 ## Citing
 

@@ -1,0 +1,274 @@
+% Build: tectonic docs/tex/nio_demo.tex --outdir docs
+% Figures and numbers: tools/nio_demo_figures.py -> docs/figures/{aim_14_nio_overlay,aim_15_nio_band,nio_demo_xps}.pdf
+\documentclass[10pt,a4paper]{article}
+\usepackage[margin=2.0cm,top=1.8cm,bottom=2.0cm]{geometry}
+\usepackage{fontspec}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs,array}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage[hidelinks]{hyperref}
+\usepackage{listings}
+\usepackage{caption}
+\captionsetup{font=small,labelfont=bf}
+\definecolor{ink2}{HTML}{52514E}
+\lstset{basicstyle=\ttfamily\footnotesize,columns=fullflexible,frame=single,
+        rulecolor=\color{ink2!40},backgroundcolor=\color{ink2!5},
+        keepspaces=true,showstringspaces=false}
+\newcommand{\Lh}{\underline{L}}
+\newcommand{\ch}{\underline{c}}
+\newcommand{\Deff}{\Delta_{\mathrm{eff}}}
+\newcommand{\code}[1]{\texttt{#1}}
+\setlength{\parskip}{4pt}\setlength{\parindent}{0pt}\setlength{\emergencystretch}{2em}
+
+\title{\vspace{-1.2cm}\textbf{NiO: Ni $L$-edge RIXS and $2p$ XPS in three models, compared with experiment}\\[2pt]
+\large Single ion, one ligand level, and an O $2p$ band, with published parameters unchanged}
+\author{\code{xas\_rixs} worked example}
+\date{December 2026}
+
+\begin{document}
+\maketitle
+
+\section*{Summary}
+NiO is the standard test case for charge-transfer physics in core-level spectroscopy. We compute
+its Ni $L_{2,3}$ XAS, the $L_3$/$L_2$ RIXS spectra of Magnuson \emph{et al.}~\cite{magnuson} and
+the Ni $2p$ hard x-ray photoemission spectrum of Taguchi \emph{et al.}~\cite{taguchi} (as shown by
+Ghiasi \emph{et al.}~\cite{ghiasi}) with three models of increasing completeness:
+\begin{enumerate}\itemsep1pt
+\item the \textbf{single ion} (crystal-field multiplet model, no hybridisation);
+\item the \textbf{Anderson impurity model with one ligand level}, the usual
+three-configuration ($d^8$, $d^9\Lh$, $d^{10}\Lh^2$) charge-transfer cluster;
+\item the same parameters with the ligand level spread into an \textbf{O $2p$ band} of width
+$W=5$\,eV, split into four shells with the same total hybridisation.
+\end{enumerate}
+The parameters are the published sets of Haverkort \emph{et al.}~\cite{haverkort} (XAS, RIXS) and
+Ghiasi \emph{et al.}~\cite{ghiasi} (XPS), used unchanged. The experimental curves were digitised
+from the published figures. Main results:
+\begin{itemize}\itemsep1pt
+\item \textbf{d--d excitations} (RIXS, 1--3\,eV): hybridisation is essential. The single ion puts the
+first excitation at 0.6\,eV; both impurity models give 1.0--1.2\,eV, as measured.
+\item \textbf{Charge-transfer excitations} (RIXS, 4--10\,eV): a single ligand level gives
+Raman-like features at fixed energy loss and misses the strongest feature of the data, a band at
+5.6\,eV loss for excitation at 856.5\,eV. The O $2p$ band reproduces it (5.61\,eV), and its
+charge-transfer emission follows a constant emission energy (850.4--851.2\,eV; measured
+850.9\,eV), the fluorescence-like behaviour seen in experiment.
+\item \textbf{XPS}: the charge-transfer satellite moves from +4.7\,eV (single ion) to +5.7\,eV (one
+level) and +6.2\,eV (band), against +7.3\,eV measured. The measured +2.1\,eV main-line shoulder
+comes from non-local screening by neighbouring NiO$_6$ clusters~\cite{ghiasi,taguchi}, which no
+single-impurity model with a local bath contains.
+\item \textbf{The ground state is robust}: $\langle n_d\rangle$ = 8.00, 8.18, 8.20 for the three
+models. The band changes the high-energy excitations, not the ground state.
+\end{itemize}
+
+\section{Models and parameters}
+All three models use the full atomic multiplet Hamiltonian of Ni$^{2+}$ (Hartree--Fock Slater
+integrals scaled to 80\,\%, spin--orbit coupling, core--valence multipoles) and an octahedral crystal
+field $10Dq$. The impurity models add filled ligand shells $k$ with $e_g$ and $t_{2g}$ orbitals,
+\begin{equation}
+H = H_{\rm atom} + \sum_{k,\gamma\sigma}\epsilon_{k\gamma}\,p^\dagger_{k\gamma\sigma}p_{k\gamma\sigma}
+ + \sum_{k,\gamma\sigma} V_{k\gamma}\left(d^\dagger_{\gamma\sigma}p_{k\gamma\sigma}+{\rm h.c.}\right)
+ + U\!\!\sum_{\rm pairs} n_d n_d - Q\,n_d\,(1-n_c).
+\end{equation}
+The charge-transfer energy $\Delta$ is the configuration-averaged
+$E(d^{9}\Lh)-E(d^8)$, i.e.\ EDRIXS's \code{Delta} convention. It is not the lowest-state gap
+$\Deff$; see the companion note \code{docs/delta\_convention.pdf}.
+\begin{itemize}\itemsep1pt
+\item \textbf{One ligand level}: one shell at energy $\epsilon_\gamma$ (split by $10Dq_L$) with
+hopping $V_{e_g}$, $V_{t_{2g}}$.
+\item \textbf{O $2p$ band}: a semi-elliptic band of width $W$ centred on the same level, cut into
+$n=4$ equal-width windows. Shell $k$ sits at the centroid of its window, with hopping
+$V_k=V\sqrt{w_k}$, where $w_k$ is the window's spectral weight. Hence $\sum_k V_k^2=V^2$, and $n=1$
+recovers the one-level model exactly (\code{xas\_rixs.band\_shells}). Four shells is the maximum
+of the current 64-bit Fock-state encoding.
+\end{itemize}
+
+\begin{center}
+\begin{tabular}{@{}lccccccccc@{}}
+\toprule
+set (used for) & $\Delta$ & $U$ & $Q$ & $V_{e_g}$ & $V_{t_{2g}}$ & $10Dq$ & $10Dq_L$ & $\Deff$ (1 level) \\
+\midrule
+Haverkort 2012~\cite{haverkort} (XAS, RIXS) & 4.7 & 7.3 & 8.5 & 2.06 & 1.21 & 0.56 & 1.44 & 5.40\\
+Ghiasi 2019~\cite{ghiasi} (XPS)              & 4.4 & 6.5 & 7.8 & 2.10 & 1.20 & 0.45 & 0    & 5.90\\
+\bottomrule
+\end{tabular}
+
+\smallskip
+{\small All in eV. $\Deff$ is the lowest-state gap reported by \code{charge\_transfer\_energies}.}
+\end{center}
+
+Ground state (Haverkort set, 300\,K, paramagnetic):
+\begin{center}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+model & $\langle n_d\rangle$ & $d^8$ & $d^9\Lh$ & $d^{10}\Lh^2$\\
+\midrule
+single ion           & 8.00 & 100\,\% & -- & -- \\
+one ligand level     & 8.18 & 82.0\,\% & 17.6\,\% & 0.4\,\% \\
+O $2p$ band, $W=5$\,eV & 8.20 & 80.4\,\% & 19.1\,\% & 0.5\,\% \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\section{Experimental data and how they are compared}
+\begin{itemize}\itemsep1pt
+\item \textbf{XAS and RIXS}: Magnuson \emph{et al.}~\cite{magnuson}, Fig.~1. NiO(100) at room
+temperature; incidence $20^\circ$ to the surface, $90^\circ$ scattering angle, polarisation in the
+horizontal scattering plane ($\pi$); spectra A--G at the excitation energies marked in
+Fig.~\ref{fig:overlay}(a). The same geometry is used in the calculation.
+\item \textbf{XPS}: Ni $2p$ HAXPES of Taguchi \emph{et al.}~\cite{taguchi}, from Ghiasi
+\emph{et al.}~\cite{ghiasi} Fig.~1(b). Only the $2p_{3/2}$ region is compared, because the figure
+cuts through the $2p_{1/2}$ line.
+\item \textbf{Digitising}: the published pages were rendered at 600\,dpi, the energy axes calibrated
+on the tick marks ($\pm0.05$\,eV), and the curves traced with labels and arrows masked. The CSV
+files, with sources, are in \code{data/digitized/}.
+\item \textbf{Processing}: one energy alignment per spectrum type (model $L_3$ peak on the
+measured $L_3$ peak at 853.2\,eV; model XPS main line on the measured one at 853.9\,eV), one
+intensity scale per spectrum, a 2:1 arctan edge step removed from the XAS, and a Shirley
+background removed from the XPS. Broadening follows the papers: XAS/RIXS Lorentzian
+0.6/0.8\,eV FWHM ($L_3$/$L_2$) and Gaussian 0.4\,eV (XAS) or 0.65\,eV (RIXS, total resolution);
+XPS Gaussian 1.0\,eV FWHM. Nothing else is adjusted.
+\end{itemize}
+
+\section{XAS and RIXS}
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{../figures/aim_14_nio_overlay.pdf}
+\caption{\label{fig:overlay}NiO, experiment (black dots, Magnuson \emph{et al.}~\cite{magnuson},
+digitised) against the single ion (grey dashed), one ligand level (orange) and the O $2p$ band
+(blue), Haverkort parameters. (a) $L_{2,3}$ XAS; letters mark the RIXS excitation energies.
+(b, c) RIXS at $L_3$ and $L_2$ on an energy-loss axis, each normalised to its maximum above 0.6\,eV
+loss. Dotted lines: d--d losses 1.1, 1.7, 2.9\,eV; grey: charge-transfer region.}
+\end{figure}
+
+\textbf{XAS} (Fig.~\ref{fig:overlay}a). Hybridisation removes the single-ion peak at +2.4\,eV and
+puts weight in the shoulder at +1.4--1.6\,eV (measured +1.8\,eV) and in a weak satellite at
++4--6\,eV. The band changes XAS very little. The measured $L_3$ line is broader (1.5\,eV FWHM, against
+0.9\,eV in the impurity models); Magnuson's own calculation shows the same difference.
+
+\textbf{d--d excitations} (Fig.~\ref{fig:overlay}b, spectra A--C). The single ion places the first
+excitation at 0.6\,eV. With hybridisation it moves to 1.0--1.2\,eV, matching experiment (the
+covalent contribution to the effective $10Dq$). At spectrum C the measured 3\,eV peak is
+stronger than in any model.
+
+\textbf{Charge-transfer excitations} (spectra D, E). The peak in the 3.6--11\,eV window:
+\begin{center}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+spectrum (excitation) & single ion & one ligand level & O $2p$ band, $W=5$\,eV & measured\\
+\midrule
+D (856.5\,eV) & none & 4.0\,eV, weak ($0.4\times$ d--d) & \textbf{5.61\,eV} ($1.3\times$ d--d) & 5.60\,eV ($2.3\times$ d--d)\\
+E (859.3\,eV) & none & 7.84\,eV & 8.08\,eV & 8.48\,eV\\
+\bottomrule
+\end{tabular}
+\end{center}
+At the $L_2$ edge (F, G) the d--d structure is reproduced; the measured spectra are noisy and also
+contain $L_3$ emission after Coster--Kronig decay, which is not modelled.
+
+\section{Why the band matters: Raman-like versus fluorescence-like charge transfer}
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{../figures/aim_15_nio_band.pdf}
+\caption{\label{fig:band}(a) Energy loss of the charge-transfer peak against incident energy. One
+ligand level (orange): fixed loss. O $2p$ band (blue): follows the constant-emission line (dashed),
+as the measured spectra D and E do (squares). (b) Loss of the charge-transfer peak at spectrum D
+against band width; numbers are the charge-transfer/d--d peak-height ratio. (c) Ni $2p_{3/2}$ XPS
+(Ghiasi parameters) against the HAXPES spectrum.}
+\end{figure}
+
+With one ligand level, the charge-transfer final states $d^9\Lh$ (after
+$2p^6d^8 \to 2p^5d^9 \to 2p^6d^9\Lh$) form a few discrete multiplets. Their energy loss does not
+depend on the incident energy: the feature is Raman-like. With a band, the ligand hole can sit
+anywhere in the band, so the final states form a continuum spread over $\sim W$. Tuning the
+incident energy above the main resonance selects final states with the energy left over, and the
+emitted photon energy stays nearly constant. This is the fluorescence-like behaviour of the
+measured spectra: the charge-transfer peak sits at 850.9\,eV emission in both D and E.
+Fig.~\ref{fig:band}(a) shows the band model reproducing it. The 1.2\,eV steps are the shell
+spacing of the four-shell discretisation; a finer band would smooth them.
+
+Fig.~\ref{fig:band}(b) shows how the width was chosen. For $W\le 2$\,eV spectrum D shows
+only the weak 4.0\,eV feature of the one-level model. For $W=3$--7\,eV the peak appears and moves down with $W$, crossing the
+measured 5.6\,eV at $W\approx5$\,eV, where it is also strongest ($1.3\times$ the d--d intensity;
+measured $2.3\times$). A flat band of the same width gives the same peak (5.61\,eV), and two or
+three shells give 5.9--6.5\,eV. So \textbf{$W=5$\,eV is chosen from this scan, not taken from a
+publication}. It is comparable to the O $2p$ bandwidth of NiO, but we have not checked that
+against a source. With the band, $\Deff$ measured to the band top drops to 3.64\,eV (5.40\,eV for
+the single level), while the ground state is nearly unchanged.
+
+\section{2p XPS}
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{../figures/nio_demo_xps.pdf}
+\caption{\label{fig:xps}(a) Ni $2p_{3/2}$ XPS of NiO: HAXPES (Taguchi \emph{et al.}~\cite{taguchi},
+from Ghiasi \emph{et al.}~\cite{ghiasi}, Shirley background removed) against the three models with
+Ghiasi parameters. (b) The band model split by final-state configuration (core hole present).}
+\end{figure}
+
+\begin{center}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+ & single ion & one ligand level & O $2p$ band & measured\\
+\midrule
+satellite (from main line) & +4.7\,eV & +5.7\,eV & +6.2\,eV & +7.3\,eV\\
+main-line FWHM             & 3.6\,eV (multiplets) & 1.8\,eV & 2.3\,eV & 1.1\,eV\\
+main-line shoulder         & -- & -- & tail to +3\,eV & +2.1\,eV\\
+\bottomrule
+\end{tabular}
+\end{center}
+In both impurity models the main line is the well-screened $\ch\,d^9\Lh$ final state, and the
+satellite is a mixture of $\ch\,d^{10}\Lh^2$ and the poorly screened $\ch\,d^8$
+(Fig.~\ref{fig:xps}b). The band moves the satellite 0.4\,eV towards experiment and gives the main
+line a high-binding-energy tail. That tail is not the measured +2.1\,eV shoulder: Ghiasi
+\emph{et al.} reproduce the shoulder with LDA+DMFT, whose bath includes the neighbouring Ni sites
+(non-local screening), but not with a cluster model~\cite{ghiasi}. A single impurity with a local
+O $2p$ bath cannot produce it. The remaining 1.1\,eV satellite offset and the broad model main line
+point the same way.
+
+\section{Conclusions for model choice}
+\begin{itemize}\itemsep1pt
+\item For \textbf{d--d excitations and XAS line shapes}, one ligand level is enough. The single ion
+is not: it misplaces the d--d excitations by about 0.5\,eV.
+\item For \textbf{charge-transfer RIXS} the ligand band matters. Its width, not only its centre,
+sets where the charge-transfer emission appears, and only a band gives fluorescence-like emission.
+A dataset meant to cover charge-transfer RIXS should sample the band width.
+\item For \textbf{XPS}, satellite positions improve with the band, but the main-line shape of NiO
+needs non-local screening beyond any single-site model.
+\end{itemize}
+
+\section*{Reproducing this note}
+\begin{lstlisting}[language=bash]
+PYTHONPATH=<edrixs> python tools/nio_demo_figures.py   # figures + output/aim/nio_demo.json
+tectonic docs/tex/nio_demo.tex --outdir docs           # this PDF
+pytest tests/test_aim.py -k nio_band                   # regression test of the D peak
+\end{lstlisting}
+\begin{lstlisting}[language=Python]
+import sys; sys.path.insert(0, 'examples')
+import numpy as np, aim_examples as A, xas_rixs as xr
+one  = A.nio_model('NiO_H', W=0.0)    # one ligand level, Haverkort (2012)
+band = A.nio_model('NiO_H', W=5.0)    # same parameters, 5 eV O 2p band in 4 shells
+ion  = xr.solve_ion(band)
+eloss = np.linspace(-1, 14, 900)
+r = xr.rixs(ion, [856.5 - 853.216], eloss, **A.NIO_RIXS_GEOM, gamma_c=0.3, gauss_fwhm=0.65)
+\end{lstlisting}
+
+\section*{Caveats}
+The experimental curves are digitised from published figures, not original data (energy
+accuracy about $\pm0.05$--0.1\,eV; intensities in arbitrary units). The band width $W=5$\,eV
+comes from the scan in Fig.~\ref{fig:band}(b). Four shells give a staircase, not a smooth
+continuum. The calculation is paramagnetic (no exchange field), while NiO is antiferromagnetic at
+room temperature; the exchange field mainly affects the low-energy d--d structure.
+
+\begin{thebibliography}{9}\itemsep0pt\small
+\bibitem{magnuson} M.~Magnuson, S.~M.~Butorin, A.~Agui and J.~Nordgren, \emph{Resonant soft x-ray
+Raman scattering of NiO}, J.~Phys.: Condens.\ Matter \textbf{14}, 3669 (2002),
+doi:10.1088/0953-8984/14/13/324, arXiv:1201.0661.
+\bibitem{ghiasi} M.~Ghiasi \emph{et al.}, \emph{Charge-transfer effect in hard x-ray $1s$ and $2p$
+photoemission spectra: LDA+DMFT and cluster-model analysis}, Phys.\ Rev.\ B \textbf{100}, 075146
+(2019), doi:10.1103/PhysRevB.100.075146, arXiv:1812.06432.
+\bibitem{taguchi} M.~Taguchi \emph{et al.}, Phys.\ Rev.\ Lett.\ \textbf{100}, 206401 (2008).
+\bibitem{haverkort} M.~W.~Haverkort, M.~Zwierzycki and O.~K.~Andersen, Phys.\ Rev.\ B
+\textbf{85}, 165113 (2012).
+\bibitem{edrixs} Y.~L.~Wang \emph{et al.}, \emph{EDRIXS}, Comput.\ Phys.\ Commun.\ \textbf{243},
+151 (2019).
+\end{thebibliography}
+
+\end{document}

@@ -241,11 +241,14 @@ def available_edges(atom: str, source: str = 'auto',
 
 
 def atomic_parameters(atom: str, shell: str = '3d', nd: int = 8,
-                      edge: str = 'L23', source: str = 'auto') -> dict:
-    """Slater integrals, SOC and edge data for an XAS / RIXS calculation.
+                      edge: str = 'L23', source: str = 'auto',
+                      process: str = 'xas') -> dict:
+    """Slater integrals, SOC and edge data for an XAS / RIXS or XPS calculation.
 
-    The initial state is :math:`v^{n}` and the intermediate state is
-    :math:`v^{n+1}\\underline{c}`.
+    The initial state is :math:`v^{n}`.  The core-hole state is
+    :math:`v^{n+1}\\underline{c}` for ``process='xas'`` (the XAS / RIXS
+    intermediate state) and :math:`v^{n}\\underline{c}` for ``process='xps'``
+    (the photoemission final state).  The ``_n`` entries refer to it.
 
     Returns
     -------
@@ -262,13 +265,18 @@ def atomic_parameters(atom: str, shell: str = '3d', nd: int = 8,
     atom = atom.strip()
     v_letter = shell.strip()[-1]
     norb_v = edrixs.info_atomic_shell()[v_letter][1]
-    if not 0 <= nd < norb_v:
-        raise ValueError(f"{shell}^{nd}: absorption needs at least one valence hole")
+    process = process.strip().lower()
+    if process not in ('xas', 'xps'):
+        raise ValueError(f"process={process!r}; expected 'xas' or 'xps'")
+    n_add = 1 if process == 'xas' else 0
+    if not 0 <= nd <= norb_v - n_add:
+        raise ValueError(f"{shell}^{nd}: absorption needs at least one valence hole"
+                         if n_add else f"{shell}^{nd} is not a valid occupancy")
     core = core_shell(edge)
     names = edrixs.slater_integrals_name((v_letter, core['sub']), label=('d', 'c'))
     tmpl_n = shell + '{}_' + core['shell'] + str(core['norb_full'] - 1)
     src, table, key_i, key_n = _pick_source(atom, source, shell + '{}', nd,
-                                            tmpl_n, nd + 1)
+                                            tmpl_n, nd + n_add)
 
     rec_i = _config_record(table, src, key_i)
     slater_i = {nm: (rec_i['slater'].get(nm, 0.0) if nm.endswith('_dd') else 0.0)
@@ -289,7 +297,7 @@ def atomic_parameters(atom: str, shell: str = '3d', nd: int = 8,
     res = dict(names=names, slater_i=slater_i, slater_n=slater_n,
                soc_v_i=rec_i['soc_v'], soc_v_n=soc_v_n, soc_c=soc_c,
                v_letter=v_letter, core=core, config_i=key_i, config_n=key_n,
-               source=src)
+               source=src, process=process)
 
     res['edge_ene'], res['gamma_c'], res['edge_source'] = [0.0], [0.2], None
     for s in (EDGE_SOURCES if source == 'auto' else (source,)):

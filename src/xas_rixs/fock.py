@@ -10,15 +10,15 @@ edrixs's exactly -- annihilating orbital ``i`` carries
 ``tests/test_xas_rixs.py::test_operators`` pins all of it against the edrixs
 dense builders.
 
-Orbital order is ``[impurity valence | bath valence | core]`` everywhere.
-The single-ion model has no bath; the ordering is kept so that the Anderson
-impurity model (in development) can reuse this layer as it is.
+Orbital order is ``[impurity valence | bath shell 1 | bath shell 2 | ... | core]``
+everywhere.  The single-ion model has no bath; the Anderson impurity model
+builds its truncated configuration spaces with :func:`make_bath_space`.
 """
 
 from __future__ import annotations
 
-__all__ = ['FockSpace', 'make_space', 'two_fermion_sparse',
-           'four_fermion_sparse', 'annihilation_sparse']
+__all__ = ['FockSpace', 'make_space', 'make_bath_space', 'bath_space_dimension',
+           'two_fermion_sparse', 'four_fermion_sparse', 'annihilation_sparse']
 
 from itertools import combinations
 from math import comb
@@ -137,6 +137,104 @@ def make_space(norb_v: int, nocc_v: int, norb_c: int, nocc_c: int,
     return FockSpace(_outer_or(val, core), norb_v + norb_c, label)
 
 
+def _orbital_subsets(orbitals, k: int) -> np.ndarray:
+    """Bitmasks with exactly ``k`` bits set among the listed ``orbitals``."""
+    orbitals = list(orbitals)
+    if k < 0 or k > len(orbitals):
+        return np.zeros(0, dtype=np.int64)
+    out = np.empty(_binom(len(orbitals), k), dtype=np.int64)
+    for n, sel in enumerate(combinations(orbitals, k)):
+        s = 0
+        for o in sel:
+            s |= 1 << o
+        out[n] = s
+    return out
+
+
+def _excitation_blocks(n_filled: int, n_empty: int, norb_imp: int, n_imp: int,
+                       max_holes: Optional[int], max_electrons: Optional[int],
+                       max_excitations: Optional[int]):
+    """The ``(h, e, n_d)`` blocks of a truncated bath space.
+
+    ``h`` holes in the filled bath orbitals, ``e`` electrons in the empty ones
+    and ``n_d = n_imp + h - e`` on the impurity, which must fit in the shell.
+    """
+    hmax = n_filled if max_holes is None else min(int(max_holes), n_filled)
+    emax = n_empty if max_electrons is None else min(int(max_electrons), n_empty)
+    out = []
+    for h in range(hmax + 1):
+        for e in range(emax + 1):
+            if max_excitations is not None and h + e > int(max_excitations):
+                continue
+            nd = n_imp + h - e
+            if 0 <= nd <= norb_imp:
+                out.append((h, e, nd))
+    return out
+
+
+def bath_space_dimension(norb_imp: int, n_imp: int, n_filled: int, n_empty: int,
+                         norb_c: int, nocc_c: int, max_holes: Optional[int] = None,
+                         max_electrons: Optional[int] = None,
+                         max_excitations: Optional[int] = None) -> int:
+    """Size of :func:`make_bath_space` without building it."""
+    dim = 0
+    for h, e, nd in _excitation_blocks(n_filled, n_empty, norb_imp, n_imp,
+                                       max_holes, max_electrons, max_excitations):
+        dim += _binom(norb_imp, nd) * _binom(n_filled, h) * _binom(n_empty, e)
+    return dim * _binom(norb_c, nocc_c)
+
+
+def make_bath_space(norb_imp: int, n_imp: int, filled, empty, norb_c: int,
+                    nocc_c: int, c_offset: int, max_holes: Optional[int] = None,
+                    max_electrons: Optional[int] = None,
+                    max_excitations: Optional[int] = None,
+                    max_dim: int = 3_000_000, label: str = '') -> FockSpace:
+    r"""Truncated Fock space of an impurity coupled to filled and empty bath shells.
+
+    The reference configuration has ``n_imp`` electrons on the impurity
+    (orbitals ``0 .. norb_imp-1``), every orbital in ``filled`` occupied and
+    every orbital in ``empty`` vacant.  The space keeps the configurations
+    with ``h`` holes in the filled orbitals and ``e`` electrons in the empty
+    ones, :math:`h \le` ``max_holes``, :math:`e \le` ``max_electrons`` and
+    :math:`h + e \le` ``max_excitations`` (``None``: no limit), with the
+    impurity holding :math:`n_{imp} + h - e` electrons.  ``None`` everywhere
+    gives the complete space at fixed particle number.
+
+    Spaces built with the same truncation but ``n_imp`` and ``nocc_c`` moved
+    by one (a core electron promoted onto the impurity) are mapped onto each
+    other *exactly* by a core-impurity transition operator, so absorption sum
+    rules hold identically in the truncated model.
+
+    The core shell occupies ``c_offset .. c_offset+norb_c-1``.
+    """
+    filled, empty = list(filled), list(empty)
+    nspin = norb_imp + len(filled) + len(empty) + norb_c
+    if nspin > 63:
+        raise ValueError(
+            f"{nspin} spin-orbitals: Fock states are 64-bit integers, so at most 63 "
+            f"(impurity + all bath shells + core) are supported -- for a d impurity "
+            f"and a p core that is 4 bath shells.  Use fewer shells.")
+    dim = bath_space_dimension(norb_imp, n_imp, len(filled), len(empty), norb_c,
+                               nocc_c, max_holes, max_electrons, max_excitations)
+    if dim > max_dim:
+        raise ValueError(f"the {label or 'bath'} space would hold {dim} states "
+                         f"(> max_dim={max_dim}); tighten max_holes / "
+                         f"max_electrons / max_excitations")
+    full_mask = 0
+    for o in filled:
+        full_mask |= 1 << o
+    blocks = []
+    for h, e, nd in _excitation_blocks(len(filled), len(empty), norb_imp, n_imp,
+                                       max_holes, max_electrons, max_excitations):
+        imp = _block_states(norb_imp, nd)
+        holes = full_mask ^ _orbital_subsets(filled, h)
+        elec = _orbital_subsets(empty, e)
+        blocks.append(_outer_or(_outer_or(imp, holes), elec))
+    val = np.concatenate(blocks) if blocks else np.zeros(0, dtype=np.int64)
+    core = _block_states(norb_c, nocc_c, offset=c_offset)
+    return FockSpace(_outer_or(val, core), c_offset + norb_c, label)
+
+
 # ----------------------------------------------------------------------------
 # 2.  many-body operators as sparse matrices
 # ----------------------------------------------------------------------------
@@ -168,17 +266,25 @@ def two_fermion_sparse(emat: np.ndarray, left: FockSpace, right: FockSpace,
 
 def four_fermion_sparse(umat: np.ndarray, left: FockSpace,
                         right: Optional[FockSpace] = None,
-                        tol: float = 1e-10) -> sp.csr_matrix:
+                        tol: float = 1e-10, orbitals=None) -> sp.csr_matrix:
     r"""``<L| sum_ijkl U_ijkl f^dag_i f^dag_j f_k f_l |R>`` as a sparse matrix.
 
-    The index convention matches :func:`edrixs.four_fermion`.
+    The index convention matches :func:`edrixs.four_fermion`.  ``orbitals``
+    maps the indices of ``umat`` onto Fock orbitals (default: identity), so a
+    Coulomb tensor of the impurity and core alone can act in a space that
+    also holds bath orbitals without being embedded in a larger tensor.
     """
     right = left if right is None else right
+    omap = (np.arange(umat.shape[0]) if orbitals is None
+            else np.asarray(orbitals, dtype=np.int64))
     rows, cols, vals = [], [], []
     nz = np.argwhere(np.abs(umat) > tol)
     all_idx = np.arange(len(right), dtype=np.int64)
-    for lorb, korb, jorb, iorb in nz:
-        lorb, korb, jorb, iorb = int(lorb), int(korb), int(jorb), int(iorb)
+    for a, b, c, d in nz:
+        a, b, c, d = int(a), int(b), int(c), int(d)
+        uval = umat[a, b, c, d]
+        lorb, korb, jorb, iorb = (int(omap[a]), int(omap[b]), int(omap[c]),
+                                  int(omap[d]))
         if iorb == jorb or korb == lorb:
             continue
         st, col = right.states, all_idx
@@ -197,7 +303,7 @@ def four_fermion_sparse(umat: np.ndarray, left: FockSpace,
         if ok.any():
             rows.append(pos[ok])
             cols.append(col[ok])
-            vals.append(umat[lorb, korb, jorb, iorb] * sgn[ok])
+            vals.append(uval * sgn[ok])
     return _assemble(rows, cols, vals, (len(left), len(right)))
 
 

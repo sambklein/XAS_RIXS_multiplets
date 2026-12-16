@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "xas-rixs"
-version = "0.1.0"
+version = "0.2.0.dev0"
 description = "XAS and RIXS of transition-metal, lanthanide and actinide ions in the single-ion multiplet model, built on EDRIXS"
 readme = "README.md"
 license = { file = "LICENSE" }

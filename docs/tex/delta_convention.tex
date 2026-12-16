@@ -1,0 +1,204 @@
+% Build: tectonic docs/tex/delta_convention.tex --outdir docs
+% Figure: tools/delta_convention_figure.py -> docs/figures/delta_convention.pdf
+\documentclass[10pt,a4paper]{article}
+\usepackage[margin=2.0cm,top=1.8cm,bottom=2.0cm]{geometry}
+\usepackage{fontspec}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs,array}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage[hidelinks]{hyperref}
+\usepackage{listings}
+\usepackage{caption}
+\captionsetup{font=small,labelfont=bf}
+\definecolor{ink2}{HTML}{52514E}
+\lstset{basicstyle=\ttfamily\footnotesize,columns=fullflexible,frame=single,
+        rulecolor=\color{ink2!40},backgroundcolor=\color{ink2!5},
+        keepspaces=true,showstringspaces=false}
+\newcommand{\Lh}{\underline{L}}
+\newcommand{\Deff}{\Delta_{\mathrm{eff}}}
+\newcommand{\code}[1]{\texttt{#1}}
+\setlength{\parskip}{4pt}\setlength{\parindent}{0pt}\setlength{\emergencystretch}{2em}
+
+\title{\vspace{-1.2cm}\textbf{The charge-transfer energy $\Delta$ in Anderson impurity models}\\[2pt]
+\large Configuration-averaged versus lowest-state definitions, with worked examples}
+\author{\code{xas\_rixs} documentation note}
+\date{December 2026}
+
+\begin{document}
+\maketitle
+
+\section*{Summary}
+Two different quantities are both commonly called ``the charge-transfer energy''.
+\code{xas\_rixs} takes the first as input and reports the second as an output.
+\begin{center}
+\begin{tabular}{@{}>{\raggedright}p{2.3cm}>{\raggedright}p{6.9cm}>{\raggedright\arraybackslash}p{5.4cm}@{}}
+\toprule
+name & definition & in \code{xas\_rixs}\\
+\midrule
+$\Delta$ (averaged) & $E_{\rm av}(d^{n+1}\Lh)-E_{\rm av}(d^n)$: difference of configuration
+averages, without multiplets, crystal field, spin--orbit coupling, ligand splitting or hopping
+& input:\newline \code{IonModel(delta=...)}\\[3pt]
+$\Deff$ (lowest state) & $E_{\rm min}(d^{n+1}\Lh)-E_{\rm min}(d^n)$: gap between the lowest
+states of the two configurations, with multiplets, crystal fields, spin--orbit coupling and
+fields, hopping switched off
+& output: \code{delta\_eff} from\newline \code{charge\_transfer\_energies(m)}\\
+\bottomrule
+\end{tabular}
+\end{center}
+The averaged $\Delta$ is the parameter of Zaanen--Sawatzky--Allen cluster models, of
+EDRIXS (\code{Delta} in \code{CT\_imp\_bath} of \code{edrixs.utils}), and of the Quanty-based papers
+the validation parameter sets come from (Haverkort \emph{et al.} 2012, Ghiasi \emph{et al.}
+2019, Hariki \emph{et al.} 2022). $\Deff$ is what EDRIXS's charge-transfer example (\code{example\_05})
+calls the charge-transfer energy. For NiO, $\Delta=4.7$\,eV gives $\Deff=5.479$\,eV,
+reproducing EDRIXS exactly. Across nine literature sets the offset $\Deff-\Delta$ ranges from
+$-1.9$ to $+2.2$\,eV, so the two definitions cannot be used interchangeably.
+
+\section{How the averaged $\Delta$ enters the Hamiltonian}
+With nominal occupancy $n$, $U=U_{dd}$ and core-hole potential $Q=U_{dc}$, the impurity level is
+\begin{equation}
+\epsilon_d = \Delta - nU, \qquad \epsilon_d^{\,\rm core\ hole} = \epsilon_d - Q,
+\end{equation}
+with bath levels measured from a reference of zero. The configuration averages are then
+\begin{center}
+\begin{tabular}{@{}lll@{}}
+\toprule
+state & configurations & average energies\\
+\midrule
+initial & $d^n,\ d^{n+1}\Lh,\ d^{n+2}\Lh^2$ & $0,\ \Delta,\ 2\Delta+U$\\
+XAS/RIXS intermediate & $\underline{c}\,d^{n+1},\ \underline{c}\,d^{n+2}\Lh$ & $0,\ \Delta+U-Q$\\
+XPS final & $\underline{c}\,d^{n},\ \underline{c}\,d^{n+1}\Lh,\ \underline{c}\,d^{n+2}\Lh^2$ & $0,\ \Delta-Q,\ 2(\Delta-Q)+U$\\
+\bottomrule
+\end{tabular}
+\end{center}
+These are the same levels EDRIXS gets from \code{CT\_imp\_bath} and \code{CT\_imp\_bath\_core\_hole}.
+There the core-hole level takes $-6Q$ and the averaged $F^0_{dc}$ adds back $+5Q$, a net $-Q$.
+\textbf{For the same inputs, $\Delta$ means the same thing in both codes.}
+
+\section{Why $\Deff$ differs from $\Delta$}
+The offset $\Deff-\Delta$ is the sum of every energy that a configuration average leaves out:
+\begin{enumerate}\itemsep0pt
+\item \textbf{Multiplets.} Hund's coupling pulls the lowest term of each configuration below
+its average, by different amounts in $d^n$ and $d^{n+1}$. A single-hole $d^9$ has no
+multiplet splitting at all.
+\item \textbf{Crystal field.} The lowest crystal-field state of each configuration moves by a
+different multiple of $10Dq$.
+\item \textbf{Ligand splitting} ($10Dq_L$ or $T_{pp}$). This raises the top ligand level, so
+removing an electron from it costs less.
+\item \textbf{Spin--orbit coupling and exchange fields.} These are usually small.
+\end{enumerate}
+Because $\Delta$ only shifts $\epsilon_d$ rigidly, \emph{$\Deff-\Delta$ does not depend on
+$\Delta$, $U$ or $Q$}. It depends only on the ion, the Slater integrals, the crystal fields,
+spin--orbit coupling and the bath splitting. As a check, NiO with $10Dq=0.56$ and
+$10Dq_L=1.44$ gives an offset of $+0.698806$\,eV for $(\Delta,U,Q)=(4.7,7.3,8.5)$, $(1,5,6)$
+and $(-2,9,10)$. Converting between the two definitions is therefore a single subtraction.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{../figures/delta_convention.pdf}
+\caption{(a) NiO: $\Deff$ built up from the averaged $\Delta=4.7$\,eV by switching on each
+term in turn (EDRIXS \code{example\_03} inputs). Dark bars raise the gap and grey bars lower
+it. The final 5.479\,eV equals the value in EDRIXS \code{example\_05}. Note that the axis
+starts at 4\,eV. (b) Averaged input $\Delta$ (blue) and lowest-state $\Deff$ (orange) for the
+literature parameter sets used in the validation (80\,\% Hartree--Fock Slater integrals, no
+exchange field), with the offset labelled.}
+\label{fig}
+\end{figure}
+
+\section{Worked example: NiO (Ni$^{2+}$, $d^8$)}
+The inputs are those of EDRIXS \code{example\_03}: $\Delta=4.7$, $U=7.3$, $Q=8.5$,
+$10Dq=0.56$, $10Dq_L=1.44$, EDRIXS Slater integrals ($F^2_{dd}=9.79$, $F^4_{dd}=6.08$),
+$\zeta_{3d}=0.083$, and an exchange field of 0.162\,eV on $2S$ along $[1,1,2]$.
+Table~\ref{tab:nio} and Fig.~\ref{fig}(a) switch the terms on one at a time.
+\begin{table}[h]
+\centering
+\caption{Building up $\Deff$ for NiO.}\label{tab:nio}
+\begin{tabular}{@{}lrrp{8.3cm}@{}}
+\toprule
+step & $\Deff$ (eV) & change & origin\\
+\midrule
+averaged $\Delta$ & 4.700 & & input\\
++ multiplets & 5.918 & $+1.218$ & $d^8$ $^3F$ lies 1.22\,eV below the $d^8$ average; $d^9$ has one term only\\
++ $10Dq=0.56$ & 6.254 & $+0.336$ & $d^8$ $^3A_{2g}$ gains $-1.2\,(10Dq)$, $d^9$ $^2E_g$ gains $-0.6\,(10Dq)$\\
++ 3$d$ spin--orbit & 6.263 & $+0.009$ & \\
++ $10Dq_L=1.44$ & 5.399 & $-0.864$ & top ligand ($e_g$) level raised by $0.6\,(10Dq_L)=0.864$\\
++ exchange field & \textbf{5.479} & $+0.080$ & \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The final 5.479\,eV is exactly the number in EDRIXS \code{example\_05}. That example then adds
+$T_{pp}=1$\,eV for the ligand $p$--$p$ hopping in its own convention and quotes 6.479\,eV.
+The same calculation gives $U_{\rm eff}=E_{\rm min}(d^9)+E_{\rm min}(d^7)-2E_{\rm min}(d^8)=7.86$\,eV,
+against the input $U=7.3$\,eV. To reproduce:
+
+\noindent\begin{minipage}{\linewidth}
+\begin{lstlisting}[language=Python]
+import numpy as np, edrixs, xas_rixs as xr
+zeta = edrixs.utils.get_atom_data('Ni', '3d', 8, edge='L3')['v_soc_i'][0]
+B = tuple(0.162 / (2 * np.sqrt(6)) * np.array([1., 1., 2.]))
+m = xr.IonModel(atom='Ni', valence=2, param_source='edrixs', nbath=1,
+                delta=4.7, U_dd=7.3, U_dc=8.5, v_eg=2.06, v_t2g=1.21,
+                ten_dq=0.56, ten_dq_bath=1.44, ext_B=B, soc_v_i=zeta, soc_v_n=zeta)
+xr.charge_transfer_energies(m)   # delta_eff = 5.479, U_eff = 7.856
+\end{lstlisting}
+\end{minipage}
+The regression test is\\ \code{tests/test\_aim.py::test\_effective\_charge\_transfer\_matches\_edrixs\_example05}.
+
+\section{Literature parameter sets}
+\begin{table}[h]
+\centering
+\caption{Averaged and lowest-state charge-transfer energies for the validation parameter sets
+(parameters in \code{examples/aim\_examples.py}).}\label{tab:lit}
+\begin{tabular}{@{}llrrrl@{}}
+\toprule
+system & $d^n$ & $\Delta$ & $\Deff$ & $\Deff-\Delta$ & main reason\\
+\midrule
+NiO (Haverkort 2012) & $d^8$ & 4.7 & 5.40 & $+0.70$ & multiplets $+$, $10Dq_L$ $-$\\
+NiO (Ghiasi 2019) & $d^8$ & 4.4 & 5.90 & $+1.50$ & multiplets $+$, no $10Dq_L$\\
+CoO (Ghiasi 2019) & $d^7$ & 4.1 & 5.21 & $+1.11$ & multiplets\\
+$\alpha$-Fe$_2$O$_3$ (Ghiasi 2019) & $d^5$ & 3.7 & 5.94 & $+2.24$ & high-spin $^6S$ far below its average\\
+FeTiO$_3$ (Ghiasi 2019) & $d^6$ & 3.5 & 4.58 & $+1.08$ & multiplets\\
+MnO (Haverkort 2012) & $d^5$ & 8.0 & 9.19 & $+1.19$ & $^6S$ offset, partly cancelled by $10Dq_L$\\
+SrTiO$_3$ (Haverkort 2012) & $d^0$ & 6.0 & 4.10 & $-1.90$ & $-0.4\,(10Dq)-0.6\,(10Dq_L)=-0.72-1.19$\\
+SrTiO$_3$ (Hariki 2022) & $d^0$ & 3.0 & 2.21 & $-0.79$ & $-0.4\,(10Dq)$ only\\
+La$_2$CuO$_4$ (illustrative) & $d^9$ & 2.3 & 2.91 & $+0.61$ & crystal field on $d^9$; $d^{10}$ has no multiplets\\
+\bottomrule
+\end{tabular}
+\end{table}
+Two patterns stand out (Fig.~\ref{fig}(b)):
+\begin{itemize}\itemsep0pt
+\item \textbf{Mid-shell high-spin ions ($d^5$--$d^8$)} have $\Deff>\Delta$ by 1--2\,eV, because
+Hund's coupling stabilises the lowest $d^n$ term more than the $d^{n+1}$ one.
+\item \textbf{$d^0$ ions} have no $d^n$ multiplets. The $d^1$ crystal field and the ligand
+splitting can only lower the gap, so $\Deff<\Delta$.
+\end{itemize}
+
+\section{Practical rules}
+\begin{enumerate}\itemsep1pt
+\item \textbf{Inputs} to \code{IonModel(delta=...)}, the dataset priors and all parameter
+tables in \code{docs/} are averaged $\Delta$ values.
+\item \textbf{A literature value defined as a lowest-state gap} (from optical gaps, some
+cluster papers, or EDRIXS \code{example\_05}-style numbers) must be converted first. Compute
+the offset once, with any $\Delta$, and subtract it:
+\begin{lstlisting}[language=Python]
+off = xr.charge_transfer_energies(m)['delta_eff'] - m.delta
+delta_input = delta_eff_from_paper - off
+\end{lstlisting}
+Watch for extra terms such as \code{example\_05}'s $+T_{pp}$.
+\item \textbf{Check each paper's definition.} Papers do not always state which $\Delta$ they
+use. The averaged convention is signalled by ``multiplet averaged'', ``configuration
+averaged'', or a Hamiltonian written with $\epsilon_d=\Delta-nU$ (or \code{CT\_imp\_bath}).
+\item \textbf{Datasets store both.} The prior samples the averaged \code{delta}, and each
+sample's labels include \code{delta\_eff} and \code{U\_eff} (\code{docs/aim\_dataset.md}).
+A trained model can target whichever the application needs. $\Deff$ is closer to what a
+spectrum shows directly, such as where the charge-transfer features sit.
+\end{enumerate}
+
+\section*{Caveats}
+The rationale for EDRIXS \code{example\_05}'s extra $T_{pp}$ term is described here only as
+that example's own convention. The statement that the Haverkort, Ghiasi and Hariki parameter
+sets use the averaged $\Delta$ is a reading of those papers' model definitions, not a
+quotation. The La$_2$CuO$_4$ set is illustrative except for $\Delta$.
+
+\end{document}
