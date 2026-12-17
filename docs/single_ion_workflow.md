@@ -183,4 +183,4 @@ for intensities; peak positions and multiplet structure remain useful.
    XAS and RIXS.
 
 The Anderson impurity model (charge-transfer satellites, metal–ligand
-covalency) is in development; see the README.
+covalency) has its own campaign plan: [aim_workflow.md](aim_workflow.md).

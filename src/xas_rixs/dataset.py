@@ -28,10 +28,48 @@ three derived ones:
     :math:`V_{t2g} = 2pd\\pi`, :math:`V_{eg} = -\\sqrt3 pd\\sigma` with
     :math:`pd\\pi/pd\\sigma \\approx -0.46`);
 ``scale``
-    sets ``scale_dd = scale_dc``.
+    sets ``scale_dd = scale_dc``;
+``band_width``
+    replaces the single ligand level by a semi-elliptic band of this width
+    (eV), centred on the same level, split into ``fixed['n_band']`` shells
+    (default 4) with the same total hopping (:func:`~xas_rixs.band_shells`);
+    0 is the single level.  Charge-transfer RIXS needs it (NiO: see
+    docs/aim_validation.md section 8); XAS barely changes.
 
 ``ion_priors`` overrides entries per ``'Ni2'``-style key (e.g. the larger
 hopping and 10Dq of Ti4+).
+
+General baths (mixed topologies)
+--------------------------------
+With ``spec['bath_types']`` (``{name: weight}``) every sample first draws a
+bath topology, stored as the string ``theta['bath_type']`` (and as a label):
+
+``'ligand'``
+    one filled ligand band (``band_width``, ``n_shells`` shells; a single
+    level below 0.05 eV) -- oxides, halides, chalcogenides, nitrides;
+``'two_ligand'``
+    two filled ligand groups (mixed-ligand or apical/in-plane sites): the
+    second sits ``ddelta2`` higher in charge-transfer energy, with hopping
+    ``v2_scale`` times the first and its own ``band_width2``;
+``'donor_acceptor'``
+    a filled sigma-donor band plus an empty pi* shell (back-bonding: CN,
+    CO, bipyridine-type ligands): ``delta_acc`` =
+    :math:`E(d^{n-1}\bar\pi)-E(d^n)`, t2g hopping ``v_acc`` and e_g
+    hopping ``r_acc_eg * v_acc``;
+``'metal'``
+    a band split at the Fermi level (``fermi_frac`` of it below
+    :math:`E_F`): ``n_filled`` filled and ``n_empty`` empty shells.
+
+``spec['bath_priors'][type]`` adds priors per topology,
+``spec['bath_layout'][type]`` sets the shell counts and the truncation.
+For the ligand topologies a ligand class is drawn from ``spec['ligands']``
+(``{name: dict(weight, delta_shift, priors)}``; stored as
+``theta['ligand']``): it shifts the sampled ``delta`` and may override
+priors (e.g. a narrower fluoride band).  Order of precedence: ``priors`` <
+``ion_priors`` < ``bath_priors[type]`` < ligand ``priors``.  The default
+classes and their Delta shifts follow the electronegativity trend of the
+Zaanen-Sawatzky-Allen picture (F > O > N, Cl > Br > S > I, Se > Te) and are
+provisional.
 
 Observables
 -----------
@@ -47,7 +85,8 @@ Kramers-Heisenberg denominator), so sample it if it matters.
 
 from __future__ import annotations
 
-__all__ = ['default_spec', 'draw_theta', 'model_from_theta', 'simulate',
+__all__ = ['default_spec', 'draw_theta', 'model_from_theta', 'simulate', 'theta_names',
+           'BATH_TYPES', 'DEFAULT_BATH_PRIORS', 'DEFAULT_BATH_LAYOUT', 'DEFAULT_LIGANDS',
            'generate', 'load_dataset', 'DEFAULT_PRIORS', 'DEFAULT_ION_PRIORS',
            'LABEL_KEYS']
 
@@ -70,7 +109,7 @@ DEFAULT_PRIORS = {
     'dQ': ('uniform', 0.5, 2.5),
     'v_eg': ('uniform', 1.2, 3.5),
     'r_t2g': ('uniform', 0.45, 0.65),
-    'ten_dq': ('uniform', 0.3, 1.8),
+    'ten_dq': ('uniform', 0.2, 1.8),
     'ten_dq_bath': ('uniform', 0.0, 2.0),
     'scale': ('uniform', 0.6, 1.0),
     'temperature': 300.0,
@@ -88,7 +127,49 @@ DEFAULT_ION_PRIORS = {
 
 #: scalar ground-state labels stored for every sample
 LABEL_KEYS = ('n_d', 'S_total', 'S', 'L2', 'LS', 'n_eg', 'n_t2g', 'gap',
-              'gs_degeneracy', 'w_n', 'w_n1', 'w_n2', 'delta_eff', 'U_eff')
+              'gs_degeneracy', 'w_n', 'w_n1', 'w_n2', 'w_nm1', 'h_bath', 'e_bath',
+              'delta_eff', 'U_eff')
+
+#: bath topologies of a mixed dataset (see the module docstring)
+BATH_TYPES = ('ligand', 'two_ligand', 'donor_acceptor', 'metal')
+
+#: extra priors per topology, eV (provisional; see docs/aim_workflow.md)
+DEFAULT_BATH_PRIORS = {
+    'ligand': {'band_width': ('uniform', 2.0, 7.0)},
+    'two_ligand': {'band_width': ('uniform', 1.0, 5.0), 'band_width2': ('uniform', 1.0, 5.0),
+                   'ddelta2': ('uniform', -3.0, 3.0), 'v2_scale': ('uniform', 0.3, 1.0)},
+    'donor_acceptor': {'band_width': ('uniform', 1.0, 4.0), 'delta_acc': ('uniform', 1.0, 6.0),
+                       'v_acc': ('uniform', 0.5, 2.5), 'r_acc_eg': ('uniform', 0.0, 0.5)},
+    'metal': {'delta': ('uniform', -3.0, 3.0), 'U_dd': ('uniform', 1.0, 6.0),
+              'v_eg': ('uniform', 0.8, 2.5), 'ten_dq': ('uniform', 0.0, 0.6),
+              'ten_dq_bath': 0.0, 'band_width': ('uniform', 2.0, 8.0),
+              'fermi_frac': ('uniform', 0.3, 0.9)},
+}
+
+#: shells and truncation per topology (at most 4 shells: 64-bit Fock states)
+DEFAULT_BATH_LAYOUT = {
+    'ligand': dict(n_shells=4, fixed=dict(max_holes=1)),
+    'two_ligand': dict(n_shells=2, n_shells2=2, fixed=dict(max_holes=1)),
+    'donor_acceptor': dict(n_shells=3, fixed=dict(max_holes=1, max_electrons=1,
+                                                  max_excitations=1)),
+    'metal': dict(n_filled=2, n_empty=2, fixed=dict(max_holes=1, max_electrons=1,
+                                                    max_excitations=1)),
+}
+
+#: ligand classes for the 'ligand' and 'two_ligand' topologies: a shift of
+#: the sampled Delta (eV) and optional prior overrides.  Provisional values
+#: that follow the Zaanen-Sawatzky-Allen electronegativity trend.
+DEFAULT_LIGANDS = {
+    'F': dict(weight=1.0, delta_shift=2.0, priors={'band_width': ('uniform', 1.5, 4.0)}),
+    'O': dict(weight=2.0, delta_shift=0.0, priors={}),
+    'N': dict(weight=0.5, delta_shift=-0.5, priors={}),
+    'Cl': dict(weight=1.0, delta_shift=-1.0, priors={'band_width': ('uniform', 2.0, 5.0)}),
+    'Br': dict(weight=1.0, delta_shift=-1.5, priors={'band_width': ('uniform', 2.0, 5.0)}),
+    'I': dict(weight=0.5, delta_shift=-2.5, priors={'band_width': ('uniform', 2.0, 5.0)}),
+    'S': dict(weight=1.0, delta_shift=-2.0, priors={'band_width': ('uniform', 3.0, 7.0)}),
+    'Se': dict(weight=0.5, delta_shift=-2.5, priors={'band_width': ('uniform', 3.0, 7.0)}),
+    'Te': dict(weight=0.5, delta_shift=-3.0, priors={'band_width': ('uniform', 3.0, 7.0)}),
+}
 
 #: the 3d ions of a first campaign
 IONS_3D = [('Ti', 4), ('Ti', 3), ('V', 3), ('V', 4), ('Cr', 3), ('Mn', 2), ('Mn', 3),
@@ -97,8 +178,13 @@ IONS_3D = [('Ti', 4), ('Ti', 3), ('V', 3), ('V', 4), ('Cr', 3), ('Mn', 2), ('Mn'
 
 
 def default_spec(ions=None, rixs: bool = False, xps: bool = True,
-                 max_holes: int = 1) -> dict:
+                 max_holes: int = 1, band: bool = False, topologies=None) -> dict:
     """A ready-to-run spec: L-edge XAS (iso, LH, LV), 2p XPS, optional L3 RIXS.
+
+    ``band=True`` samples an O 2p band width (``band_width``, 2-7 eV, 4
+    shells) instead of a single ligand level.  ``topologies`` (``'all'``, a
+    list of :data:`BATH_TYPES` or a ``{type: weight}`` dict) makes a mixed
+    general-bath dataset with the default ligand classes.
 
     ``max_holes=1`` (d^n + d^{n+1}L) keeps mid-shell ions at a few seconds per
     sample; 2 is closer to converged (see the benchmark in
@@ -116,11 +202,41 @@ def default_spec(ions=None, rixs: bool = False, xps: bool = True,
                               pol_out='unpolarized', thin=np.radians(20),
                               thout=np.radians(110), gamma_c=0.3, gamma_f=0.08,
                               gauss_fwhm=0.08)
-    return dict(ions=[list(i) for i in (ions or IONS_3D)], priors=dict(DEFAULT_PRIORS),
+    priors = dict(DEFAULT_PRIORS)
+    fixed = dict(nbath=1, max_holes=max_holes, reference='peak', n_kryl=200, n_kryl_f=200)
+    if band:
+        priors['band_width'] = ('uniform', 2.0, 7.0)
+        fixed['n_band'] = 4
+    spec = dict(ions=[list(i) for i in (ions or IONS_3D)], priors=priors,
                 ion_priors={k: dict(v) for k, v in DEFAULT_ION_PRIORS.items()},
-                fixed=dict(nbath=1, max_holes=max_holes, reference='peak',
-                           n_kryl=200, n_kryl_f=200),
-                observables=obs, sticks=True, max_sticks=4000, seed=0)
+                fixed=fixed, observables=obs, sticks=True, max_sticks=4000, seed=0)
+    if topologies is not None:
+        if topologies == 'all':
+            topologies = list(BATH_TYPES)
+        if not isinstance(topologies, dict):
+            topologies = {t: 1.0 for t in topologies}
+        bad = set(topologies) - set(BATH_TYPES)
+        if bad:
+            raise ValueError(f"unknown bath types {sorted(bad)}; use {BATH_TYPES}")
+        spec['bath_types'] = {k: float(v) for k, v in topologies.items()}
+        spec['bath_priors'] = {k: dict(DEFAULT_BATH_PRIORS[k]) for k in topologies}
+        spec['bath_layout'] = {k: json.loads(json.dumps(DEFAULT_BATH_LAYOUT[k]))
+                               for k in topologies}
+        spec['ligands'] = json.loads(json.dumps(DEFAULT_LIGANDS))
+        spec['priors'].pop('band_width', None)
+    return spec
+
+
+def theta_names(spec: dict) -> list:
+    """The fixed, ordered parameter list of a spec (theta is padded with NaN)."""
+    names = set(spec['priors'])
+    for d in spec.get('ion_priors', {}).values():
+        names |= set(d)
+    for d in spec.get('bath_priors', {}).values():
+        names |= set(d)
+    for d in spec.get('ligands', {}).values():
+        names |= set(d.get('priors', {}))
+    return sorted(names) + ['valence']
 
 
 # ----------------------------------------------------------------------------
@@ -147,7 +263,27 @@ def draw_theta(spec: dict, index: int) -> dict:
     atom, val = spec['ions'][int(rng.integers(len(spec['ions'])))]
     pri = dict(spec['priors'])
     pri.update(spec.get('ion_priors', {}).get(f'{atom}{val}', {}))
+    extra = {}
+    if spec.get('bath_types'):
+        types = sorted(spec['bath_types'])
+        w = np.array([spec['bath_types'][t] for t in types], float)
+        bt = types[int(rng.choice(len(types), p=w / w.sum()))]
+        pri.update(spec.get('bath_priors', {}).get(bt, {}))
+        extra['bath_type'] = bt
+        shift = 0.0
+        if bt in ('ligand', 'two_ligand') and spec.get('ligands'):
+            ligs = sorted(spec['ligands'])
+            wl = np.array([spec['ligands'][l].get('weight', 1.0) for l in ligs], float)
+            lig = ligs[int(rng.choice(len(ligs), p=wl / wl.sum()))]
+            pri.update(spec['ligands'][lig].get('priors', {}))
+            shift = float(spec['ligands'][lig].get('delta_shift', 0.0))
+        else:
+            lig = {'donor_acceptor': 'pi_acceptor', 'metal': 'metal'}.get(bt, 'none')
+        extra['ligand'] = lig
     theta = {name: _draw(rng, entry) for name, entry in sorted(pri.items())}
+    if extra.get('ligand') not in (None, 'pi_acceptor', 'metal', 'none') and 'delta' in theta:
+        theta['delta'] = theta['delta'] + shift
+    theta.update(extra)
     theta.update(atom=atom, valence=int(val))
     return theta
 
@@ -163,9 +299,77 @@ def model_from_theta(theta: dict, spec: dict, edge: str):
         th['v_t2g'] = th['v_eg'] * th.pop('r_t2g')
     if 'scale' in th:
         th['scale_dd'] = th['scale_dc'] = th.pop('scale')
+    n_band = int(kw.pop('n_band', 4))
+    bt = th.pop('bath_type', None)
+    th.pop('ligand', None)
+    if bt is not None:
+        kw.pop('nbath', None)
+        lay = dict(DEFAULT_BATH_LAYOUT[bt])
+        lay.update(spec.get('bath_layout', {}).get(bt, {}))
+        kw.update(lay.get('fixed', {}))
+        kw['bath'] = _general_bath(bt, th, kw, lay)
+        kw.update(th)
+        kw['edge'] = edge
+        return IonModel(**kw)
+    if 'band_width' in th:
+        from .bath import band_shells
+        W = float(th.pop('band_width'))
+        hyb = dict(v_eg=th.pop('v_eg', kw.pop('v_eg', None)),
+                   v_t2g=th.pop('v_t2g', kw.pop('v_t2g', None)),
+                   ten_dq=th.pop('ten_dq_bath', kw.pop('ten_dq_bath', 0.0)))
+        hyb = {k: v for k, v in hyb.items() if v is not None}
+        kw.pop('nbath', None)
+        kw['bath'] = [hyb] if W <= 0 else band_shells(-W / 2, W / 2, n_band, **hyb)
     kw.update(th)
     kw['edge'] = edge
     return IonModel(**kw)
+
+
+def _band(W, n, hyb, label):
+    """A filled band of width W in n shells (one level for W < 0.05 eV)."""
+    from .bath import band_shells
+    if W < 0.05 or n <= 1:
+        return [dict(hyb, label=label)]
+    return band_shells(-W / 2, W / 2, n, label=label, **hyb)
+
+
+def _general_bath(bt, th, kw, lay):
+    """Explicit shells of one general-bath topology; consumes its theta keys."""
+    from .bath import band_shells
+
+    def take(name, default=None):
+        if name in th:
+            return th.pop(name)
+        return kw.pop(name, default)
+
+    v_eg = take('v_eg')
+    v_t2g = take('v_t2g', None)
+    hyb = dict(v_eg=v_eg, v_t2g=v_eg if v_t2g is None else v_t2g,
+               ten_dq=take('ten_dq_bath', 0.0))
+    W = float(take('band_width', 0.0))
+    if bt == 'ligand':
+        return _band(W, int(lay.get('n_shells', 4)), hyb, 'L')
+    if bt == 'two_ligand':
+        g1 = _band(W, int(lay.get('n_shells', 2)), hyb, 'L1')
+        sc = float(take('v2_scale', 1.0))
+        hyb2 = dict(hyb, v_eg=hyb['v_eg'] * sc, v_t2g=hyb['v_t2g'] * sc)
+        g2 = _band(float(take('band_width2', 0.0)), int(lay.get('n_shells2', 2)), hyb2, 'L2')
+        dd = float(take('ddelta2', 0.0))
+        for sh in g2:                      # higher Delta = lower ligand level
+            sh['energy'] = sh.get('energy', 0.0) - dd
+        return g1 + g2
+    if bt == 'donor_acceptor':
+        donor = _band(W, int(lay.get('n_shells', 3)), hyb, 'donor')
+        va = float(take('v_acc', 1.0))
+        acc = dict(delta=float(take('delta_acc', 3.0)), filled=False, label='acceptor',
+                   v_t2g=va, v_eg=va * float(take('r_acc_eg', 0.0)))
+        return donor + [acc]
+    if bt == 'metal':
+        ff = float(take('fermi_frac', 0.5))
+        W = max(W, 0.1)
+        return band_shells(-W * ff, W * (1 - ff), int(lay.get('n_filled', 2)), fermi=0.0,
+                           n_empty=int(lay.get('n_empty', 2)), label='metal', **hyb)
+    raise ValueError(f"unknown bath type {bt!r}; use {BATH_TYPES}")
 
 
 # ----------------------------------------------------------------------------
@@ -191,6 +395,9 @@ def _labels(ion) -> dict:
     out['w_n'] = lab['config'].get(n, 0.0)
     out['w_n1'] = lab['config'].get(n + 1, 0.0)
     out['w_n2'] = lab['config'].get(n + 2, 0.0)
+    out['w_nm1'] = lab['config'].get(n - 1, 0.0)
+    out['h_bath'] = sum(v for k, v in lab.items() if k.startswith('n_holes_'))
+    out['e_bath'] = sum(v for k, v in lab.items() if k.startswith('n_electrons_'))
     return {k: (np.nan if v is None else float(v)) for k, v in out.items()}
 
 
@@ -267,11 +474,12 @@ def _theta_vector(theta: dict, names: list) -> np.ndarray:
 
 def _write_shard(path: str, spec: dict, results: list):
     results = sorted(results, key=lambda r: r[0])
-    names = sorted(k for k in results[0][1] if k not in ('atom',))
-    names = [n for n in names if n != 'valence'] + ['valence']
+    names = theta_names(spec)
     ok = [r for r in results if r[2] is not None]
     arrays = dict(index=np.array([r[0] for r in results]),
                   atom=np.array([r[1]['atom'] for r in results]),
+                  bath_type=np.array([r[1].get('bath_type', 'ligand') for r in results]),
+                  ligand=np.array([r[1].get('ligand', 'O') for r in results]),
                   theta=np.array([_theta_vector(r[1], names) for r in results]),
                   theta_names=np.array(names),
                   ok=np.array([r[2] is not None for r in results]),
@@ -359,6 +567,10 @@ def main(argv=None) -> int:
     ap.add_argument('--ions', help='e.g. "Ni2,Co2,Fe3" (overrides the spec)')
     ap.add_argument('--rixs', action='store_true', help='include the L3 RIXS map')
     ap.add_argument('--max-holes', type=int, default=1)
+    ap.add_argument('--topologies', help='general baths: "all" or e.g. '
+                    '"ligand,donor_acceptor,two_ligand,metal" (mixed dataset)')
+    ap.add_argument('--band', action='store_true',
+                    help='sample an O 2p band width (4 shells) instead of one ligand level')
     ap.add_argument('--workers', type=int, default=None)
     ap.add_argument('--shard-size', type=int, default=200)
     a = ap.parse_args(argv)
@@ -366,7 +578,9 @@ def main(argv=None) -> int:
         with open(a.spec) as fh:
             spec = json.load(fh)
     else:
-        spec = default_spec(rixs=a.rixs, max_holes=a.max_holes)
+        topo = None if not a.topologies else ('all' if a.topologies == 'all' else
+                                              a.topologies.split(','))
+        spec = default_spec(rixs=a.rixs, max_holes=a.max_holes, band=a.band, topologies=topo)
     if a.ions:
         import re
         spec['ions'] = [[m.group(1), int(m.group(2))] for m in

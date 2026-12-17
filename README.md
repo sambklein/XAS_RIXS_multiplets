@@ -317,14 +317,36 @@ Ti–Cu, sampled from literature-based priors, in resumable `.npz` shards):
 
 ```bash
 python -m xas_rixs.dataset --out data/aim --n 10000 --workers 8 [--rixs]
+python -m xas_rixs.dataset --out data/aim_mixed --n 10000 --workers 8 --topologies all
 ```
 
-See [docs/aim_dataset.md](docs/aim_dataset.md) for the priors, the labels and
-the cost per sample.
+`--topologies all` draws a bath topology for every sample and stores it as a
+label (`bath_type`, `ligand`), so the dataset is not limited to oxides:
+
+| `bath_type` | shells | covers |
+|---|---|---|
+| `ligand` | one filled ligand band (4 shells) | oxides, halides (F, Cl, Br, I), chalcogenides (S, Se, Te), nitrides |
+| `two_ligand` | two filled bands with different Δ and V | mixed-ligand sites, apical vs in-plane ligands |
+| `donor_acceptor` | filled σ-donor band + empty π\* shell | cyanides, carbonyls, other π-acceptor complexes (MLCT) |
+| `metal` | band split at the Fermi level | metals and intermetallics |
+
+The ligand classes shift the Δ prior and the band width (e.g. Δ falls from F to
+I and from O to Te). These shifts are chemical trends, not fitted values; only
+the oxide, cyanide and Ni-metal cases have been checked against experiment.
+
+![](docs/figures/aim_16_bath_topologies.png)
+
+**16** One Ni²⁺ parameter set (Haverkort NiO values) in the four bath
+topologies: XAS, RIXS and 2p XPS.
+
+See [docs/aim_dataset.md](docs/aim_dataset.md) for the priors and the labels,
+and [docs/aim_workflow.md](docs/aim_workflow.md) for the campaign plan: model
+tiers (one ligand level, general bath with `--topologies`, two ligand holes),
+cost and budget per ion, storage, and the pilot and go/no-go checks.
 
 ## Validation
 
-`pytest`: 28 tests (12 single-ion, 16 impurity-model), about 1.5 minutes. The
+`pytest`: 32 tests (12 single-ion, 20 impurity-model), about 1.5 minutes. The
 impurity model's validation — exact limits, sum rules, the sparse solvers, and
 the comparison with published spectra — is in
 [docs/aim_validation.md](docs/aim_validation.md); the single-ion checks follow.
@@ -375,7 +397,7 @@ tools/make_atom_data.py   rebuilds atom_data/ from the upstream tabulations
 tools/benchmark_aim.py    cost per sample of the impurity model, per 3d ion
 tools/nio_demo_figures.py, tools/delta_convention_figure.py   figures of the PDF notes
 data/digitized/           measured spectra digitised from published figures (sources in its README)
-docs/                     aim_validation.md, aim_dataset.md, delta_convention.{md,pdf}, nio_demo.pdf
+docs/                     aim_workflow.md, aim_dataset.md, aim_validation.md, delta_convention.{md,pdf}, nio_demo.pdf
 docs/tex/                 LaTeX sources of the PDF notes (build: tectonic docs/tex/<name>.tex --outdir docs)
 docs/figures/
 ```

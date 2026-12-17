@@ -63,6 +63,34 @@ def _rayleigh_ritz(H, V):
     return E, V @ U
 
 
+def _eigsh_sa(op, k: int, ncv: int, v0: np.ndarray, maxiter: int = 1000):
+    """``eigsh(which='SA')`` that survives ARPACK non-convergence.
+
+    ARPACK can stall when the k-th requested state sits inside a large
+    degenerate level (e.g. a deflation pass whose window runs past a gap into
+    a 15-fold multiplet of a metallic-bath Co³⁺ sample).  The iteration count
+    is capped, and on a stall the converged pairs (the lowest ones) are
+    returned; the caller's Rayleigh-Ritz and deflation passes use only states
+    at or below what was already found, so the rest is not needed.  If
+    nothing converged, it retries once with a doubled Krylov space and the
+    ARPACK default iteration limit before raising.
+    """
+    n = op.shape[0]
+    try:
+        return sla.eigsh(op, k=k, which='SA', ncv=ncv, v0=v0, tol=1e-12, maxiter=maxiter)
+    except sla.ArpackNoConvergence as ex:
+        if len(ex.eigenvalues):
+            return ex.eigenvalues, ex.eigenvectors
+    ncv2 = int(min(n - 1, max(2 * ncv, 4 * k + 1)))
+    try:
+        return sla.eigsh(op, k=k, which='SA', ncv=ncv2, v0=v0, tol=1e-12)
+    except sla.ArpackNoConvergence as ex:
+        if len(ex.eigenvalues):
+            return ex.eigenvalues, ex.eigenvectors
+        raise RuntimeError(f'ARPACK found no converged eigenpair (k={k}, ncv={ncv2}, '
+                           f'dim={n})') from None
+
+
 def complete_lowest(H: sp.csr_matrix, k: int, tol: float = 1e-8, seed: int = 0):
     """Lowest ``k`` eigenpairs of a Hermitian sparse ``H``, with whole multiplets.
 
@@ -79,7 +107,7 @@ def complete_lowest(H: sp.csr_matrix, k: int, tol: float = 1e-8, seed: int = 0):
     rng = np.random.default_rng(seed)
     v0 = rng.standard_normal(n).astype(complex)
     ncv = int(min(n - 1, max(2 * k + 1, 40)))
-    _, V = sla.eigsh(H, k=k, which='SA', ncv=ncv, v0=v0, tol=1e-12)
+    _, V = _eigsh_sa(H, k, ncv, v0)
     E, V = _rayleigh_ritz(H, V)
     scale = float(np.abs(E).max() + 1.0)
     for _ in range(32):
@@ -90,8 +118,8 @@ def complete_lowest(H: sp.csr_matrix, k: int, tol: float = 1e-8, seed: int = 0):
         kd = int(min(max(4, k // 2), n - V.shape[1] - 2))
         if kd < 1:
             break
-        e2, v2 = sla.eigsh(op, k=kd, which='SA', ncv=int(min(n - 1, max(2 * kd + 1, 30))),
-                           v0=rng.standard_normal(n).astype(complex), tol=1e-12)
+        e2, v2 = _eigsh_sa(op, kd, int(min(n - 1, max(2 * kd + 1, 30))),
+                           rng.standard_normal(n).astype(complex))
         new = e2 <= E[-1] + max(tol, 1e-9 * scale)
         if not new.any():
             break

@@ -1250,11 +1250,72 @@ def example_15_nio_band():
 
 
 
+# ---- 16: general bath topologies of the dataset driver ----------------------
+YELLOW = '#f2a600'           # validated categorical slot 4
+TOPO_DEMO = {                # one Ni2+ parameter set (Haverkort NiO), four baths
+    'ligand': dict(band_width=5.0),
+    'two_ligand': dict(band_width=0.0, band_width2=0.0, ddelta2=2.0, v2_scale=0.6),
+    'donor_acceptor': dict(band_width=0.0, delta_acc=3.0, v_acc=1.5, r_acc_eg=0.2),
+    'metal': dict(band_width=6.0, fermi_frac=0.7),
+}
+TOPO_LABEL = {'ligand': 'ligand band (W = 5 eV, 4 shells)',
+              'two_ligand': r'two ligand levels ($\Delta_2 = \Delta + 2$ eV, $V_2 = 0.6\,V$)',
+              'donor_acceptor': r'donor level + empty $\pi^*$ ($\Delta_{acc}$ = 3 eV)',
+              'metal': r'metallic band (W = 6 eV, split at $E_F$)'}
+
+
+def example_16_bath_topologies():
+    """One Ni2+ parameter set in the four bath topologies of the dataset driver."""
+    from xas_rixs import dataset as ds
+    spec = ds.default_spec(ions=[('Ni', 2)], topologies='all')
+    base = dict(atom='Ni', valence=2, delta=4.7, U_dd=7.3, dQ=1.2, v_eg=2.06,
+                r_t2g=1.21 / 2.06, ten_dq=0.56, ten_dq_bath=1.44, scale=0.8, temperature=300.0)
+    gam = [[14.25, 0.3], [16.25, 0.4]]
+    g = np.linspace(-4, 22, 1600)
+    eloss = np.linspace(-0.5, 12, 700)
+    xg = np.linspace(-4, 26, 1500)
+    fig, axes = plt.subplots(1, 3, figsize=(13.0, 4.0))
+    out = {}
+    for (bt, extra), c in zip(TOPO_DEMO.items(), [BLUE, ORANGE, AQUA, YELLOW]):
+        th = dict(base, bath_type=bt, ligand='O', **extra)
+        m = ds.model_from_theta(th, spec, 'L23')
+        ion = xr.solve_ion(m, verbose=False)
+        lab = ds._labels(ion)
+        x = xr.xas(ion, g, gamma_c=gam, gauss_fwhm=0.4)
+        axes[0].plot(g, x.intensity / x.intensity.max(), color=c, lw=1.4)
+        r = xr.rixs(ion, [3.3], eloss, **NIO_RIXS_GEOM, gamma_c=gam, gamma_f=0.1,
+                    gauss_fwhm=0.65).intensity[0]
+        axes[1].plot(eloss, r / r[eloss > 0.6].max(), color=c, lw=1.4)
+        p = xr.xps(m, xg, gamma_c=_gamma_L23(m, 0.35, 0.7), gauss_fwhm=1.0, verbose=False)
+        axes[2].plot(xg, p.intensity / p.intensity.max(), color=c, lw=1.4,
+                     label=f"{TOPO_LABEL[bt]}\n"
+                           rf"$\langle n_d\rangle$ = {lab['n_d']:.2f}, ligand holes {lab['h_bath']:.2f}, "
+                           f"back-donated {lab['e_bath']:.2f}")
+        out[bt] = {k: lab[k] for k in ('n_d', 'h_bath', 'e_bath', 'w_nm1')}
+    axes[0].set_xlabel('photon energy, strongest peak = 0 (eV)')
+    axes[0].set_title('(a) L$_{2,3}$ XAS')
+    axes[1].set_xlabel('energy loss (eV)')
+    axes[1].set_title('(b) RIXS 3.3 eV above the L$_3$ peak')
+    axes[2].set_xlabel('binding energy relative to the main line (eV)')
+    axes[2].set_title('(c) 2p XPS')
+    for a in axes:
+        a.set_yticks([])
+    axes[2].legend(fontsize=6.5, loc='upper right')
+    fig.text(0.01, -0.04, 'Ni2+ with Haverkort (2012) Δ, U, Q, V and 10Dq in every panel; only the bath '
+             'changes (dataset.model_from_theta with the bath_type shown). Same geometry and broadening as '
+             'figure 14.', fontsize=7, color=INK2)
+    fig.tight_layout()
+    _save(fig, 'aim_16_bath_topologies')
+    _metrics_update('bath_topologies', out)
+
+
+
 EXAMPLES = [example_1_nio_xas, example_2_nio_rixs, example_3_nio_xps,
             example_4_delta_series, example_5_xps_gallery, example_6_xas_gallery,
             example_7_ground_state_map, example_8_numerics, example_9_benchmark,
             example_10_cyanides, example_11_ni_metal, example_12_cyanide_overlay,
-            example_13_ni_overlay, example_14_nio_overlay, example_15_nio_band]
+            example_13_ni_overlay, example_14_nio_overlay, example_15_nio_band,
+            example_16_bath_topologies]
 
 if __name__ == '__main__':
     args = sys.argv[1:]

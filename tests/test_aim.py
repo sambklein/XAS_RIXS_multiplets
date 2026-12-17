@@ -368,3 +368,113 @@ def test_digitized_data_have_sources():
         check(f"{f.name}: source + doi", any('doi:' in ln for ln in head))
         d = np.loadtxt(f, delimiter=',', comments='#')
         check(f"{f.name}: numeric, >100 rows", d.ndim == 2 and len(d) > 100 and np.isfinite(d).all())
+
+
+def test_dataset_band_width():
+    """band_width = 0 is the single ligand level; > 0 builds n_band shells."""
+    from xas_rixs import dataset as ds
+    spec = ds.default_spec(ions=[('Ni', 2)], band=True)
+    th = ds.draw_theta(spec, 3)
+    assert 2.0 <= th['band_width'] <= 7.0
+    m = ds.model_from_theta(th, spec, 'L23')
+    assert len(m.bath) == 4
+    v2 = sum(s_['v_eg'] ** 2 for s_ in m.bath)
+    assert abs(v2 - th['v_eg'] ** 2) < 1e-6
+    th0 = dict(th, band_width=0.0)
+    a = xr.solve_ion(ds.model_from_theta(th0, spec, 'L23'), verbose=False)
+    spec1 = ds.default_spec(ions=[('Ni', 2)])
+    th1 = {k: v for k, v in th.items() if k != 'band_width'}
+    b = xr.solve_ion(ds.model_from_theta(th1, spec1, 'L23'), verbose=False)
+    assert np.allclose(a.E_i, b.E_i, atol=1e-8)
+    out = ds.simulate(th, dict(spec, observables={k: v for k, v in spec['observables'].items()
+                                                  if k == 'xas_L'}))
+    assert np.isfinite(out['xas_L']).all() and abs(out['labels']['n_d'] - 8.1) < 0.4
+
+
+def test_general_bath_topologies():
+    """Mixed-topology driver: limits, conventions, ligand shifts, round trip."""
+    from xas_rixs import dataset as ds
+    spec = ds.default_spec(ions=[('Ni', 2)], topologies='all')
+    # every topology appears, ligand classes shift delta as specified
+    seen, lig_delta = set(), {}
+    for i in range(400):
+        th = ds.draw_theta(spec, i)
+        seen.add(th['bath_type'])
+        if th['bath_type'] == 'ligand':
+            lig_delta.setdefault(th['ligand'], []).append(th['delta'])
+    check("all four topologies drawn", seen == set(ds.BATH_TYPES), str(sorted(seen)))
+    lo, hi = spec['priors']['delta'][1], spec['priors']['delta'][2]
+    for lig, vals in lig_delta.items():
+        sh = spec['ligands'][lig]['delta_shift']
+        check(f"ligand {lig}: delta in shifted box", lo + sh - 1e-9 <= min(vals)
+              and max(vals) <= hi + sh + 1e-9)
+    base = dict(atom='Ni', valence=2, delta=4.0, U_dd=7.0, dQ=1.5, v_eg=2.0, r_t2g=0.55,
+                ten_dq=0.6, ten_dq_bath=1.0, scale=0.8, temperature=300.0)
+    # 'ligand' with zero width is the single ligand level
+    a = xr.solve_ion(ds.model_from_theta(dict(base, bath_type='ligand', ligand='O',
+                                              band_width=0.0), spec, 'L23'), verbose=False)
+    b = xr.solve_ion(ds.model_from_theta(base, ds.default_spec(ions=[('Ni', 2)]), 'L23'),
+                     verbose=False)
+    check("ligand W=0 == one level", np.allclose(a.E_i, b.E_i, atol=1e-8))
+    # two_ligand: group 2 sits ddelta2 higher in charge-transfer energy
+    m = ds.model_from_theta(dict(base, bath_type='two_ligand', ligand='O', band_width=0.0,
+                                 band_width2=0.0, ddelta2=1.3, v2_scale=0.5), spec, 'L23')
+    check("two_ligand: second level -ddelta2", abs(m.bath[1]['energy'] + 1.3) < 1e-12
+          and m.bath[0].get('energy', 0.0) == 0.0)
+    check("two_ligand: v2 scaled", abs(m.bath[1]['v_eg'] - 1.0) < 1e-12)
+    # donor_acceptor: the empty shell is placed at its own delta (V = 0 averages)
+    m = ds.model_from_theta(dict(base, bath_type='donor_acceptor', ligand='pi_acceptor',
+                                 band_width=0.0, delta_acc=2.5, v_acc=0.0, r_acc_eg=0.0,
+                                 v_eg=0.0), spec, 'L23')
+    av = _config_averages(m, 'xas', 'i')
+    check("acceptor: E(d7 pi) - E(d8) = delta_acc", abs(av[7] - av[8] - 2.5) < 1e-9,
+          f"{av[7] - av[8]:.6f}")
+    check("donor: E(d9 L) - E(d8) = delta", abs(av[9] - av[8] - 4.0) < 1e-9)
+    # metal: filled below and empty above the Fermi level, same total hopping
+    m = ds.model_from_theta(dict(base, bath_type='metal', ligand='metal', band_width=4.0,
+                                 fermi_frac=0.75), spec, 'L23')
+    check("metal: 2 filled + 2 empty shells", [s_['filled'] for s_ in m.bath]
+          == [True, True, False, False])
+    check("metal: filled below E_F", all((s_['energy'] < 0) == s_['filled'] for s_ in m.bath))
+    check("metal: sum V^2 = V^2", abs(sum(s_['v_eg'] ** 2 for s_ in m.bath) - 4.0) < 1e-5)
+
+
+def test_general_bath_dataset_roundtrip(tmp_path):
+    """A mixed shard keeps one theta layout, the topology strings and the labels."""
+    from xas_rixs import dataset as ds
+    spec = ds.default_spec(ions=[('Ni', 2), ('Cu', 2)], topologies='all')
+    spec['observables'] = {'xas_L': spec['observables']['xas_L']}
+    ds.generate(spec, n=8, out_dir=str(tmp_path), n_workers=2, shard_size=8, verbose=False)
+    d = ds.load_dataset(str(tmp_path))
+    check("all ok", bool(d['ok'].all()), str(d['errors']))
+    check("theta layout", list(d['theta_names']) == ds.theta_names(spec))
+    check("topology strings stored", set(d['bath_type']) <= set(ds.BATH_TYPES))
+    names = list(d['label_names'])
+    check("covalency labels", {'h_bath', 'e_bath', 'w_nm1'} <= set(names))
+    nd = d['labels'][:, names.index('n_d')]
+    check("sum rule on every sample", np.allclose(d['xas_sum_iso'], (10 - nd) / 3, atol=1e-6))
+    again = [ds.draw_theta(spec, i)['bath_type'] for i in range(8)]
+    check("reproducible draws", list(d['bath_type']) == again)
+
+
+def test_arpack_stall_returns_converged_pairs():
+    """A window ending inside a large degenerate level must not stall or raise.
+
+    Regression: a metallic-bath Co³⁺ sample (25 states within 0.1 eV, then a
+    15-fold level) made a deflation pass run ~10⁵ ARPACK iterations and raise.
+    """
+    import scipy.sparse as sp
+    from xas_rixs import solver
+    rng = np.random.default_rng(3)
+    n = 600
+    d = np.concatenate([np.repeat([0.0, 0.002, 0.008, 0.05, 0.09], [1, 3, 3, 3, 3]),
+                        np.full(15, 0.445), np.linspace(1.0, 40.0, n - 28)])
+    Q, _ = np.linalg.qr(rng.standard_normal((n, n)) + 1j * rng.standard_normal((n, n)))
+    H = sp.csr_matrix((Q * d) @ Q.conj().T)
+    # forced stall: a 1-iteration cap still returns whatever converged, or retries
+    e, v = solver._eigsh_sa(H, 8, 20, rng.standard_normal(n).astype(complex), maxiter=1)
+    check("stalled eigsh returns pairs", len(e) >= 1 and v.shape == (n, len(e)))
+    # k = 9 cuts the 0.05 triplet: its third member must be added
+    E, V = solver.complete_lowest(H, 9)
+    check("split multiplet completed", len(E) >= 10, f"{len(E)}")
+    check("matches dense", np.abs(np.sort(E)[:10] - d[:10]).max() < 1e-9)

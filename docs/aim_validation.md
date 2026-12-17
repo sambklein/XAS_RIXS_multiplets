@@ -7,7 +7,7 @@ falls short. The figures are made by `python examples/aim_examples.py all`
 taken from the cited source, and values the source did not give are marked
 *illustrative*.
 
-## 1. Exact checks (`tests/test_aim.py`, 16 tests)
+## 1. Exact checks (`tests/test_aim.py`, 20 tests)
 
 | check | result |
 |---|---|
@@ -25,6 +25,10 @@ taken from the cited source, and values the source did not give are marked
 | Dataset: reproducible θ, shard round trip, stored == recomputed | pass |
 | NiO with a 5 eV O 2p band (4 shells): CT peak of Magnuson spectrum D at 5.6 ± 0.3 eV, stronger than d–d; one ligand level has none; ⟨n_d⟩ change < 0.05 | pass |
 | Every digitised curve in `data/digitized/` names its source with a DOI and loads | pass |
+| Dataset `band_width`: 0 reproduces the single ligand level, > 0 builds 4 shells with Σ V_k² = V² | pass |
+| General baths: all four topologies drawn; ligand-class Δ shifts respected; `ligand` with W = 0 == one level; `two_ligand` second band at −`ddelta2` with scaled V; `donor_acceptor` averages E(dⁿ⁻¹π)−E(dⁿ) = `delta_acc` and E(dⁿ⁺¹L̲)−E(dⁿ) = Δ; `metal` shells filled below E_F with Σ V_k² = V² | to 1e-9 eV |
+| Mixed-topology shard: one θ layout, `bath_type` strings stored, covalency labels, XAS sum rule on every sample, reproducible draws | pass |
+| ARPACK stall (window ending inside a 15-fold level, the metal Co³⁺ case): converged pairs kept, split multiplet completed, == dense | 1e-9 |
 
 ![numerics](figures/aim_8_numerics.png)
 
