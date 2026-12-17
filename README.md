@@ -141,6 +141,10 @@ $$ I(\omega_{in},\omega_{loss})=\sum_i p_i\sum_f\Big|\sum_n
 \frac{\langle f|(\boldsymbol\epsilon'\cdot\mathbf T)^\dagger|n\rangle\langle n|\boldsymbol\epsilon\cdot\mathbf T|i\rangle}
 {\omega_{in}-E_n+E_i+i\Gamma_c}\Big|^2 L_{\Gamma_f}(\omega_{loss}-E_f+E_i) $$
 
+**XPS** (sudden approximation, core-level photoemission):
+
+$$ I(E_B)=\sum_i p_i\sum_{f'}\sum_{a\in c}|\langle f'|c_a|i\rangle|^2\,L_{\Gamma_c}(E_B-E_{f'}+E_i) $$
+
 * $|i\rangle$, $|f\rangle$: eigenstates of the initial Hamiltonian $v^n$ (valence
   Coulomb, valence SOC, crystal field, field), with Boltzmann weights $p_i$.
 * $|n\rangle$: eigenstates of the intermediate Hamiltonian $v^{n+1}\underline{c}$,
@@ -149,6 +153,14 @@ $$ I(\omega_{in},\omega_{loss})=\sum_i p_i\sum_f\Big|\sum_n
   valence and core $\ell$ differ by one, and quadrupolar for the K pre-edge
   (1s→3d). Absolute intensities are on the EDRIXS scale and comparable
   between polarisations, geometries and edges of one ion.
+* $|f'\rangle$: eigenstates of the XPS final Hamiltonian $v^{n}\underline{c}$ (one
+  electron fewer, no valence electron added), with the same core SOC and
+  core–valence multipoles; $c_a$ removes a core electron from spin-orbital $a$
+  of the core level `edge` (2p for `L23`, 3s for `M1`, 3p for `M23`, 1s for
+  `K`), and the photoelectron is not followed. $E_B$ is the binding energy on
+  a relative axis; the weights sum to the number of core electrons. In the
+  impurity model the core hole lowers the d level by `U_dc`, which gives the
+  well-screened main line and the charge-transfer satellites.
 
 The intermediate-state parameters are those of $v^{n+1}\underline{c}$ (e.g.
 `3d9_2p5` for Ni²⁺), not of the XPS final state $v^{n}\underline{c}$.
