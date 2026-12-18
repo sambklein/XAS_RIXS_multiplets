@@ -38,23 +38,23 @@ if HAVE_CUPY:
 
 
 def _device_mats(H, banded):
-    """``(perm, Re H, Im H or None)`` on the GPU, cached on ``H``."""
+    """``(perm, H)`` on the GPU (complex CSR in the banded order), cached on ``H``.
+
+    cuSPARSE multiplies column-major blocks without a copy, so the GPU keeps
+    the vectors column-major and the matrix complex (the interleaved real
+    trick of the CPU would need a row-major block)."""
     mats = getattr(H, '_xr_gpu', None)
     if mats is None:
         perm, re, im = banded(H)
-        to = lambda M: None if M is None else csp.csr_matrix(M)
-        mats = (perm, to(re), to(im))
+        Hc = re.astype(complex) if im is None else (re + 1j * im).tocsr()
+        Hc.sort_indices()
+        mats = (perm, csp.csr_matrix(Hc))
         H._xr_gpu = mats
     return mats
 
 
-def _hmul(re, im, Q):
-    n, k = Q.shape
-    Xr = Q.view(cp.float64).reshape(n, 2 * k)
-    Y = cp.ascontiguousarray(re @ Xr).view(cp.complex128)
-    if im is not None:
-        Y += 1j * cp.ascontiguousarray(im @ Xr).view(cp.complex128)
-    return Y
+def _hmul(Hd, Q):
+    return Hd @ Q
 
 
 def _start(F):
@@ -67,8 +67,8 @@ def _start(F):
 
 def lanczos_coefficients(H, F, m, tol, banded):
     """GPU ``(alpha, beta, length, nrm)``; F is permuted to the banded order here."""
-    perm, re, im = _device_mats(H, banded)
-    F = cp.asarray(np.ascontiguousarray(F[perm], dtype=complex))
+    perm, Hd = _device_mats(H, banded)
+    F = cp.asfortranarray(cp.asarray(np.asarray(F[perm], dtype=complex)))
     dim, ncol = F.shape
     Q, nrm, live = _start(F)
     Qp = cp.zeros_like(F)
@@ -76,7 +76,7 @@ def lanczos_coefficients(H, F, m, tol, banded):
     beta = cp.zeros((m, ncol))
     length = cp.where(live, m, 0)
     for k in range(m):
-        W = _hmul(re, im, Q)
+        W = _hmul(Hd, Q)
         a = _redot(Q, W, axis=0)
         alpha[k] = a
         _update(Q, Qp, a, beta[k], W)
@@ -96,8 +96,8 @@ def lanczos_coefficients(H, F, m, tol, banded):
 def resolvent_pass2(H, B, nrm, alpha, beta, length, Y, banded):
     """GPU second pass of the block resolvent; returns ``out`` (dim, ncol, nz) in the
     original basis order."""
-    perm, re, im = _device_mats(H, banded)
-    B = cp.asarray(np.ascontiguousarray(B[perm], dtype=complex))
+    perm, Hd = _device_mats(H, banded)
+    B = cp.asfortranarray(cp.asarray(np.asarray(B[perm], dtype=complex)))
     dim, ncol = B.shape
     length_d = cp.asarray(length)
     Q = cp.empty_like(B)
@@ -111,7 +111,7 @@ def resolvent_pass2(H, B, nrm, alpha, beta, length, Y, banded):
         out += Q[:, :, None] * Yd[k][None, :, :]        # Y[k, c] is 0 once column c ended
         if k + 1 == kmax:
             break
-        W = _hmul(re, im, Q)
+        W = _hmul(Hd, Q)
         _update(Q, Qp, al[k], be[k], W)
         Qp, Q = Q, Qp
         _scale(W, be[k + 1], (k + 1) < length_d, Q)
