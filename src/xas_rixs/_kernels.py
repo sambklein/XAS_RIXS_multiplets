@@ -46,6 +46,27 @@ if HAVE_NUMBA:
                 Y[i, c] = complex(Y[i, c].real - Z[i, c].imag, Y[i, c].imag + Z[i, c].real)
 
     @_jit
+    def _spmm_alpha(indptr, indices, data, X, Y, Z, has_im, a):
+        """Y = A @ X (+ 1j * Z, Z = B @ X precomputed) and a[c] = Re sum_i conj(X) Y,
+        accumulated row by row while the row of Y is in cache."""
+        n, k = Y.shape
+        for c in range(k):
+            a[c] = 0.0
+        for i in range(n):
+            for c in range(k):
+                Y[i, c] = 0.0
+            for jj in range(indptr[i], indptr[i + 1]):
+                v = data[jj]
+                j = indices[jj]
+                for c in range(k):
+                    Y[i, c] = complex(Y[i, c].real + v * X[j, c].real,
+                                      Y[i, c].imag + v * X[j, c].imag)
+            for c in range(k):
+                if has_im:
+                    Y[i, c] = complex(Y[i, c].real - Z[i, c].imag, Y[i, c].imag + Z[i, c].real)
+                a[c] += X[i, c].real * Y[i, c].real + X[i, c].imag * Y[i, c].imag
+
+    @_jit
     def _multi_lanczos_core(re_p, re_i, re_d, im_p, im_i, im_d, has_im, F, m, tol):
         """The loop of :func:`xas_rixs.solver.multi_lanczos`; returns alpha, beta, length, nrm."""
         dim, ncol = F.shape
@@ -73,15 +94,10 @@ if HAVE_NUMBA:
         a = np.zeros(ncol)
         bb = np.zeros(ncol)
         for k in range(m):
-            _spmm_into(re_p, re_i, re_d, Q, W)
             if has_im:
-                _spmm_add_imag(im_p, im_i, im_d, Q, W, Z)
-            # a = Re sum_i conj(Q) W, accumulated row by row (as the einsum)
-            for c in range(ncol):
-                a[c] = 0.0
-            for i in range(dim):
-                for c in range(ncol):
-                    a[c] += Q[i, c].real * W[i, c].real + Q[i, c].imag * W[i, c].imag
+                _spmm_into(im_p, im_i, im_d, Q, Z)
+            # W = H Q and a = Re sum_i conj(Q) W, in one pass
+            _spmm_alpha(re_p, re_i, re_d, Q, W, Z, has_im, a)
             for c in range(ncol):
                 alpha[k, c] = a[c]
             # W -= Q * a + Qp * beta[k];  b = ||W|| per column
@@ -133,10 +149,11 @@ if HAVE_NUMBA:
 if HAVE_NUMBA:
     @_jit
     def _resolvent_pass2(re_p, re_i, re_d, im_p, im_i, im_d, has_im, F, nrm, alpha, beta,
-                         length, Y, out):
+                         length, Y, out, perm):
         """Second pass of the block resolvent: regenerate each column's Lanczos vectors
         exactly as :func:`_multi_lanczos_core` made them and accumulate
-        ``out[:, c, :] += q_k[:, c] * Y[k, c, :]``."""
+        ``out[perm[i], c, :] += q_k[i, c] * Y[k, c, :]`` (``F`` and the vectors are in
+        the permuted order, ``out`` in the original one)."""
         dim, ncol = F.shape
         nz = Y.shape[2]
         Q = np.zeros_like(F)
@@ -153,14 +170,15 @@ if HAVE_NUMBA:
             kmax = max(kmax, length[c])
         for k in range(kmax):
             for i in range(dim):
+                r = perm[i]
                 for c in range(ncol):
                     if k < length[c]:
                         q = Q[i, c]
                         for t in range(nz):
                             y = Y[k, c, t]
-                            out[i, c, t] = complex(
-                                out[i, c, t].real + (q.real * y.real - q.imag * y.imag),
-                                out[i, c, t].imag + (q.real * y.imag + q.imag * y.real))
+                            out[r, c, t] = complex(
+                                out[r, c, t].real + (q.real * y.real - q.imag * y.imag),
+                                out[r, c, t].imag + (q.real * y.imag + q.imag * y.real))
             if k + 1 == kmax:
                 break
             _spmm_into(re_p, re_i, re_d, Q, W)

@@ -76,9 +76,20 @@ def initial_digest(H: dict) -> str:
     return h.hexdigest()
 
 
+def _use_gpu() -> bool:
+    """Block Krylov kernels on the GPU (``XAS_RIXS_DEVICE=gpu``, needs CuPy)."""
+    if os.environ.get('XAS_RIXS_DEVICE', 'cpu').lower() not in ('gpu', 'cuda'):
+        return False
+    from . import _gpu
+    if not _gpu.HAVE_CUPY:
+        raise RuntimeError('XAS_RIXS_DEVICE=gpu needs CuPy')
+    return True
+
+
 def _use_numba() -> bool:
-    """Compiled Krylov kernels (bitwise identical; ``XAS_RIXS_NUMBA=0`` turns them off)."""
-    return _kernels.HAVE_NUMBA and os.environ.get('XAS_RIXS_NUMBA', '1') != '0'
+    """Block Krylov kernels: numba on the CPU (``XAS_RIXS_NUMBA=0`` turns them off) or
+    the GPU; otherwise the numpy loops."""
+    return _use_gpu() or (_kernels.HAVE_NUMBA and os.environ.get('XAS_RIXS_NUMBA', '1') != '0')
 
 
 def _real_split(H: sp.csr_matrix):
@@ -332,6 +343,9 @@ def _banded(H: sp.csr_matrix):
 
 def _lanczos_coefficients(H, F, m, tol):
     """``(alpha, beta, length, nrm)`` of independent Lanczos runs from every column of ``F``."""
+    if _use_gpu():
+        from . import _gpu
+        return _gpu.lanczos_coefficients(H, F, m, tol, _banded)
     perm, re, im = _banded(H)
     has_im = im is not None
     im = im if has_im else re
@@ -387,16 +401,17 @@ def multi_resolvent(H: sp.csr_matrix, B: np.ndarray, zs: np.ndarray, m: int,
             ab[1] = z - alpha[:used, j]
             ab[2, :-1] = -beta[1:used, j]
             Y[:used, j, t] = la.solve_banded((1, 1), ab, rhs)
+    if _use_gpu():
+        from . import _gpu
+        return _gpu.resolvent_pass2(H, B, nrm, alpha, beta, length, Y, _banded)
     out = np.zeros((dim, ncol, zs.shape[1]), dtype=complex)
     perm, re, im = _banded(H)
     has_im = im is not None
     im = im if has_im else re
     _kernels._resolvent_pass2(re.indptr, re.indices, re.data, im.indptr, im.indices, im.data,
                               has_im, np.ascontiguousarray(B[perm]), nrm, alpha, beta, length,
-                              Y, out)
-    res = np.empty_like(out)
-    res[perm] = out
-    return res
+                              Y, out, perm.astype(np.int64))
+    return out
 
 
 def _ritz_weights(alpha, beta, length, nrm):
