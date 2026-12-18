@@ -118,3 +118,88 @@ def resolvent_pass2(H, B, nrm, alpha, beta, length, Y, banded):
     res = np.empty((dim, ncol, Y.shape[2]), dtype=complex)
     res[perm] = cp.asnumpy(out)
     return res
+
+
+# ----------------------------------------------------------------------------
+# Voigt broadening
+# ----------------------------------------------------------------------------
+
+_W_TERMS = 40       #: Weideman (1994) expansion of the Faddeeva function: 3e-15 of the peak
+
+
+def _weideman(N=_W_TERMS):
+    """Coefficients (highest power first) and L of Weideman's rational expansion of w(z)."""
+    M = 2 * N
+    k = np.arange(-M + 1, M)
+    L = np.sqrt(N / np.sqrt(2))
+    t = L * np.tan(k * np.pi / M / 2)
+    f = np.concatenate([[0], np.exp(-t ** 2) * (L ** 2 + t ** 2)])
+    a = np.real(np.fft.fft(np.fft.fftshift(f))) / (2 * M)
+    return np.ascontiguousarray(np.flipud(a[1:N + 1])), float(L)
+
+
+if HAVE_CUPY:
+    _voigt_src = r'''
+extern "C" __global__ void voigt_partial(
+        const double* grid, int ng, const double* e, const double* w, const double* gam,
+        int per_pole, double gam0, int np, int chunk, double sigma,
+        const double* a, int na, double L, double* partial) {
+    int g = blockIdx.x * blockDim.x + threadIdx.x;
+    int c = blockIdx.y;
+    if (g >= ng) return;
+    int p0 = c * chunk;
+    int p1 = min(np, p0 + chunk);
+    const double PI = 3.141592653589793238462643;
+    const double rs2 = 1.0 / (sigma * 1.4142135623730951);
+    const double norm = 1.0 / (sigma * 2.5066282746310002);   // sigma sqrt(2 pi)
+    const double isqpi = 0.5641895835477563;                  // 1 / sqrt(pi)
+    double x0 = grid[g];
+    double s = 0.0;
+    for (int p = p0; p < p1; ++p) {
+        double x = x0 - e[p];
+        double gm = per_pole ? gam[p] : gam0;
+        double v;
+        if (sigma <= 0.0) {
+            v = (gm / PI) / (x * x + gm * gm);
+        } else {
+            double zr = x * rs2, zi = gm * rs2;                // z = (x + i gm) / (sigma sqrt 2)
+            // u = L - i z = (L + zi) - i zr ;  q = L + i z = (L - zi) + i zr
+            double ur = L + zi, ui = -zr;
+            double qr = L - zi, qi = zr;
+            double d = ur * ur + ui * ui;
+            double Zr = (qr * ur + qi * ui) / d, Zi = (qi * ur - qr * ui) / d;   // Z = q / u
+            double pr = a[0], pi = 0.0;
+            for (int k = 1; k < na; ++k) {                     // Horner
+                double t = pr * Zr - pi * Zi;
+                pi = pr * Zi + pi * Zr;
+                pr = t + a[k];
+            }
+            double ir = ur / d, ii = -ui / d;                  // 1 / u
+            double i2r = ir * ir - ii * ii, i2i = 2.0 * ir * ii;   // 1 / u^2
+            double wr = 2.0 * (pr * i2r - pi * i2i) + isqpi * ir;
+            v = wr * norm;
+        }
+        s += v * w[p];
+    }
+    partial[(size_t)c * ng + g] = s;
+}
+'''
+    _voigt_kernel = cp.RawKernel(_voigt_src, 'voigt_partial')
+
+
+def broaden(pole_e, pole_w, grid, gam, per_pole, sigma, chunk=512):
+    """Sum of Voigt profiles on the GPU (deterministic: fixed pole chunks, summed in order)."""
+    a, L = _weideman()
+    g_d = cp.asarray(np.ascontiguousarray(grid, dtype=float))
+    e_d = cp.asarray(np.ascontiguousarray(pole_e, dtype=float))
+    w_d = cp.asarray(np.ascontiguousarray(pole_w, dtype=float))
+    gm_d = cp.asarray(np.ascontiguousarray(gam, dtype=float)) if per_pole else cp.zeros(1)
+    ng, npole = g_d.size, e_d.size
+    nchunk = max(1, -(-npole // chunk))
+    partial = cp.empty((nchunk, ng))
+    threads = 128
+    _voigt_kernel(((ng + threads - 1) // threads, nchunk), (threads,),
+                  (g_d, np.int32(ng), e_d, w_d, gm_d, np.int32(bool(per_pole)),
+                   np.float64(0.0 if per_pole else gam), np.int32(npole), np.int32(chunk),
+                   np.float64(sigma), cp.asarray(a), np.int32(len(a)), np.float64(L), partial))
+    return cp.asnumpy(partial.sum(axis=0))
